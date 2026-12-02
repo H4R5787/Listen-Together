@@ -1,0 +1,266 @@
+import { useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Lock, Globe, Radio, ArrowRight } from 'lucide-react';
+import type { QueueMode, RoomPrivacy } from '@listen-together/shared';
+import { Navbar } from '../components/layout/Navbar';
+import { api } from '../lib/api';
+import { useAuthStore } from '../stores/authStore';
+
+const QUEUE_MODES: Array<{ value: QueueMode; label: string; description: string }> = [
+  {
+    value: 'FCFS',
+    label: 'First Come, First Served',
+    description: 'Tracks play in the exact order they are added to the queue.',
+  },
+  {
+    value: 'TAKE_TURNS',
+    label: 'Take Turns',
+    description: 'Fairly rotates turns so every participant gets songs queued up next.',
+  },
+  {
+    value: 'VOTE_SKIP',
+    label: 'Vote to Skip',
+    description: 'Participants vote to skip the current track once the threshold is reached.',
+  },
+];
+
+export function CreateRoomPage() {
+  const navigate = useNavigate();
+  const user = useAuthStore((s) => s.user);
+  const setSession = useAuthStore((s) => s.setSession);
+
+  const [displayName, setDisplayName] = useState(user?.displayName ?? '');
+  const [roomName, setRoomName] = useState('');
+  const [privacy, setPrivacy] = useState<RoomPrivacy>('PRIVATE');
+  const [queueMode, setQueueMode] = useState<QueueMode>('FCFS');
+  const [voteSkipThreshold, setVoteSkipThreshold] = useState(60);
+  const [allowParticipantControl, setAllowParticipantControl] = useState(true);
+  const [allowParticipantQueue, setAllowParticipantQueue] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const trimmedRoom = roomName.trim();
+    const trimmedUser = displayName.trim();
+
+    if (!trimmedUser) {
+      setError('Please enter your display name.');
+      return;
+    }
+    if (!trimmedRoom) {
+      setError('Please enter a room name.');
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      if (!user || user.displayName !== trimmedUser) {
+        const authRes = await api.createGuestSession(trimmedUser);
+        setSession(authRes.user, authRes.token);
+      }
+
+      const { room } = await api.createRoom({
+        name: trimmedRoom,
+        privacy,
+        queueMode,
+        voteSkipThreshold,
+        allowParticipantControl,
+        allowParticipantQueue,
+      });
+
+      navigate(`/room/${room.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create room');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
+      <Navbar />
+
+      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
+        <div className="glass-surface rounded-3xl p-6 sm:p-8">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Radio className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold text-white">Create a Listening Room</h1>
+              <p className="text-sm text-zinc-400">
+                Set up your private room and invite friends with one link.
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSubmit} className="mt-7 space-y-6">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="create-display-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Your Display Name
+                </label>
+                <input
+                  id="create-display-name"
+                  type="text"
+                  maxLength={32}
+                  required
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="e.g., Maya"
+                  className="w-full rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="create-room-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Room Name
+                </label>
+                <input
+                  id="create-room-name"
+                  type="text"
+                  maxLength={64}
+                  required
+                  value={roomName}
+                  onChange={(e) => setRoomName(e.target.value)}
+                  placeholder="e.g., Late Night Lo-Fi"
+                  className="w-full rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
+                />
+              </div>
+            </div>
+
+            {/* Privacy */}
+            <div>
+              <span className="block text-xs font-medium text-zinc-300 mb-2">Room Privacy</span>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPrivacy('PRIVATE')}
+                  className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                    privacy === 'PRIVATE'
+                      ? 'border-emerald-500/50 bg-emerald-500/10'
+                      : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <Lock className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-sm font-medium text-white">Private</div>
+                    <div className="text-xs text-zinc-400 mt-0.5">
+                      Invite link or room code required to enter.
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPrivacy('UNLISTED')}
+                  className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                    privacy === 'UNLISTED'
+                      ? 'border-emerald-500/50 bg-emerald-500/10'
+                      : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <Globe className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-sm font-medium text-white">Unlisted</div>
+                    <div className="text-xs text-zinc-400 mt-0.5">
+                      Anyone with the room URL can join directly.
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {/* Queue Mode */}
+            <div>
+              <span className="block text-xs font-medium text-zinc-300 mb-2">Queue Mode</span>
+              <div className="space-y-2.5">
+                {QUEUE_MODES.map((mode) => (
+                  <button
+                    key={mode.value}
+                    type="button"
+                    onClick={() => setQueueMode(mode.value)}
+                    className={`w-full rounded-xl border p-3.5 text-left transition ${
+                      queueMode === mode.value
+                        ? 'border-emerald-500/50 bg-emerald-500/10'
+                        : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="text-sm font-medium text-white">{mode.label}</div>
+                    <div className="text-xs text-zinc-400 mt-0.5">{mode.description}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Permissions & Vote Threshold */}
+            <div className="rounded-2xl border border-white/[0.07] bg-obsidian-900/60 p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium text-white">Shared playback controls</div>
+                  <div className="text-xs text-zinc-400">
+                    Allow participants to play, pause, and seek together.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={allowParticipantControl}
+                  onChange={(e) => setAllowParticipantControl(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-sm font-medium text-white">Shared queue additions</div>
+                  <div className="text-xs text-zinc-400">
+                    Allow participants to search and add tracks to the queue.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={allowParticipantQueue}
+                  onChange={(e) => setAllowParticipantQueue(e.target.checked)}
+                  className="h-4 w-4 accent-emerald-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-zinc-300">Vote-to-skip threshold</span>
+                  <span className="font-mono text-emerald-400">{voteSkipThreshold}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={25}
+                  max={100}
+                  step={5}
+                  value={voteSkipThreshold}
+                  onChange={(e) => setVoteSkipThreshold(Number(e.target.value))}
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+                {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 px-6 py-3.5 text-sm font-semibold text-zinc-950 transition disabled:opacity-50"
+            >
+              {submitting ? 'Creating room...' : 'Create Room & Enter'}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
+      </main>
+    </div>
+  );
+}

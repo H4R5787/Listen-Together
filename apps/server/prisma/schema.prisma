@@ -1,0 +1,160 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomPrivacy {
+  PRIVATE
+  UNLISTED
+}
+
+enum QueueMode {
+  FCFS
+  TAKE_TURNS
+  VOTE_SKIP
+}
+
+enum ParticipantRole {
+  HOST
+  PARTICIPANT
+}
+
+enum MusicProvider {
+  YOUTUBE
+}
+
+enum QueueItemStatus {
+  QUEUED
+  PLAYING
+  PLAYED
+  REMOVED
+}
+
+enum ChatMessageType {
+  TEXT
+  REACTION
+  SYSTEM
+}
+
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  displayName String   @db.VarChar(32)
+  avatarUrl   String?  @db.VarChar(500)
+  isGuest     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ownedRooms     Room[]            @relation("RoomOwner")
+  participations RoomParticipant[]
+  addedTracks    QueueItem[]       @relation("QueueAddedBy")
+  chatMessages   ChatMessage[]
+
+  @@index([createdAt])
+}
+
+model Room {
+  id                      String      @id @default(uuid()) @db.Uuid
+  name                    String      @db.VarChar(64)
+  ownerId                 String      @db.Uuid
+  inviteCode              String      @unique @db.VarChar(32)
+  privacy                 RoomPrivacy @default(PRIVATE)
+  queueMode               QueueMode   @default(FCFS)
+  voteSkipThreshold       Int         @default(60)
+  allowParticipantControl Boolean     @default(true)
+  allowParticipantQueue   Boolean     @default(true)
+  isClosed                Boolean     @default(false)
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
+
+  owner         User              @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  participants  RoomParticipant[]
+  queueItems    QueueItem[]
+  chatMessages  ChatMessage[]
+  playbackState PlaybackState?
+
+  @@index([ownerId])
+  @@index([isClosed, createdAt])
+}
+
+model RoomParticipant {
+  id          String          @id @default(uuid()) @db.Uuid
+  roomId      String          @db.Uuid
+  userId      String          @db.Uuid
+  role        ParticipantRole @default(PARTICIPANT)
+  isConnected Boolean         @default(true)
+  joinedAt    DateTime        @default(now())
+  lastSeenAt  DateTime        @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([roomId, isConnected])
+  @@index([userId])
+}
+
+model Track {
+  id              String        @id @default(uuid()) @db.Uuid
+  provider        MusicProvider @default(YOUTUBE)
+  providerTrackId String        @db.VarChar(64)
+  title           String        @db.VarChar(200)
+  artist          String        @db.VarChar(120)
+  artworkUrl      String?       @db.VarChar(500)
+  durationMs      Int?
+  isEmbeddable    Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+
+  queueItems     QueueItem[]
+  playingInRooms PlaybackState[]
+
+  @@unique([provider, providerTrackId])
+}
+
+model QueueItem {
+  id        String          @id @default(uuid()) @db.Uuid
+  roomId    String          @db.Uuid
+  trackId   String          @db.Uuid
+  addedById String          @db.Uuid
+  position  Int
+  status    QueueItemStatus @default(QUEUED)
+  createdAt DateTime        @default(now())
+
+  room    Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  track   Track @relation(fields: [trackId], references: [id], onDelete: Restrict)
+  addedBy User  @relation("QueueAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+
+  @@index([roomId, status, position])
+  @@index([addedById])
+}
+
+model ChatMessage {
+  id        String          @id @default(uuid()) @db.Uuid
+  roomId    String          @db.Uuid
+  senderId  String          @db.Uuid
+  message   String          @db.VarChar(500)
+  type      ChatMessageType @default(TEXT)
+  createdAt DateTime        @default(now())
+
+  room   Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender User @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([roomId, createdAt])
+}
+
+model PlaybackState {
+  roomId              String   @id @db.Uuid
+  currentTrackId      String?  @db.Uuid
+  isPlaying           Boolean  @default(false)
+  positionMs          Int      @default(0)
+  startedAtServerTime BigInt   @default(0)
+  stateVersion        Int      @default(1)
+  lastTurnUserId      String?  @db.Uuid
+  updatedAt           DateTime @updatedAt
+
+  room         Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  currentTrack Track? @relation(fields: [currentTrackId], references: [id], onDelete: SetNull)
+}

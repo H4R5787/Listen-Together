@@ -1,0 +1,39 @@
+{
+  "name": "listen-together",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time synchronized music listening application",
+  "workspaces": [
+    "packages/shared",
+    "apps/server",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n shared,server,web -c cyan,green,magenta \"npm run dev --workspace=@listen-together/shared\" \"npm run dev --workspace=@listen-together/server\" \"npm run dev --workspace=@listen-together/web\"",
+    "build": "npm run build --workspace=@listen-together/shared && npm run build --workspace=@listen-together/server && npm run build --workspace=@listen-together/web",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,jsx,json,md,css}\"",
+    "typecheck": "npm run typecheck --workspace=@listen-together/shared && npm run typecheck --workspace=@listen-together/server && npm run typecheck --workspace=@listen-together/web",
+    "test": "npm run test --workspace=@listen-together/shared && npm run test --workspace=@listen-together/server && npm run test --workspace=@listen-together/web",
+    "test:e2e": "playwright test",
+    "db:generate": "npm run db:generate --workspace=@listen-together/server",
+    "db:migrate": "npm run db:migrate --workspace=@listen-together/server",
+    "db:push": "npm run db:push --workspace=@listen-together/server"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.49.1",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.17.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.19.0"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

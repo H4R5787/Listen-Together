@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+}
+
+.glass-surface {
+  @apply bg-white/[0.035] backdrop-blur-xl border border-white/[0.08];
+}
+
+.glass-elevated {
+  @apply bg-obsidian-850/90 backdrop-blur-xl border border-white/[0.1] shadow-2xl;
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(-8px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-76px) scale(0.95);
+  }
+}
+
+.animate-float-up {
+  animation: float-up 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

@@ -1,0 +1,50 @@
+import dotenv from 'dotenv';
+import { resolve } from 'node:path';
+import { z } from 'zod';
+
+// Load workspace root .env if present, then local .env
+dotenv.config({ path: resolve(process.cwd(), '../../.env') });
+dotenv.config();
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(4000),
+  CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+  PUBLIC_APP_URL: z.string().default('http://localhost:5173'),
+  SESSION_SECRET: z.string().min(16).optional(),
+  COOKIE_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  DATABASE_URL: z.string().min(1).optional(),
+  REDIS_URL: z.string().default('redis://localhost:6379'),
+  YOUTUBE_API_KEY: z.string().optional().default(''),
+  YOUTUBE_SEARCH_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  YOUTUBE_REGION_CODE: z.string().length(2).default('US'),
+  SYNC_DRIFT_TOLERANCE_MS: z.coerce.number().int().positive().default(200),
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().int().positive().default(120),
+  MUSIC_SEARCH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
+});
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
+  process.exit(1);
+}
+
+const data = parsed.data;
+
+if (data.NODE_ENV === 'production' && !data.SESSION_SECRET) {
+  console.error('SESSION_SECRET is required in production');
+  process.exit(1);
+}
+
+export const env = {
+  ...data,
+  SESSION_SECRET: data.SESSION_SECRET ?? 'dev-only-session-secret-change-in-prod',
+  IS_PROD: data.NODE_ENV === 'production',
+  IS_TEST: data.NODE_ENV === 'test',
+  CORS_ORIGINS: data.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+};

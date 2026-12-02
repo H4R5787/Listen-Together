@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds
+dist/
+build/
+*.tsbuildinfo
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs & Runtime
+logs/
+*.log
+npm-debug.log*
+playwright-report/
+test-results/
+coverage/
+
+# OS & Editor
+.DS_Store
+.vscode/
+.idea/
