@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import dotenv from 'dotenv';
 import { resolve } from 'node:path';
 import { z } from 'zod';
@@ -6,22 +7,28 @@ import { z } from 'zod';
 dotenv.config({ path: resolve(process.cwd(), '../../.env') });
 dotenv.config();
 
+const emptyToUndefined = (val: unknown) =>
+  typeof val === 'string' && val.trim() === '' ? undefined : val;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   ADMIN_USERNAME: z.string().optional().default(''),
   ADMIN_EMAIL: z.string().optional().default(''),
   ADMIN_PASSCODE: z.string().optional().default(''),
-  FIREBASE_PROJECT_ID: z.string().trim().min(1).optional().default('listen-together-c5bd6'),
+  FIREBASE_PROJECT_ID: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(1).optional().default('listen-together-c5bd6'),
+  ),
   CLIENT_ORIGIN: z.string().default('http://localhost:3000'),
   PUBLIC_APP_URL: z.string().default('http://localhost:3000'),
-  SESSION_SECRET: z.string().min(16).optional(),
+  SESSION_SECRET: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
   COOKIE_SECURE: z
     .string()
     .optional()
     .transform((v) => v === 'true'),
-  DATABASE_URL: z.string().min(1).optional(),
-  REDIS_URL: z.string().optional(),
+  DATABASE_URL: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  REDIS_URL: z.preprocess(emptyToUndefined, z.string().optional()),
   YOUTUBE_API_KEY: z.string().optional().default(''),
   YOUTUBE_SEARCH_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(900),
   YOUTUBE_REGION_CODE: z.string().max(2).optional().default(''),
@@ -41,14 +48,21 @@ if (!parsed.success) {
 
 const data = parsed.data;
 
-if (data.NODE_ENV === 'production' && !data.SESSION_SECRET) {
-  console.error('SESSION_SECRET is required in production');
-  process.exit(1);
+let resolvedSessionSecret = data.SESSION_SECRET;
+if (!resolvedSessionSecret) {
+  if (data.NODE_ENV === 'production') {
+    resolvedSessionSecret = randomBytes(32).toString('hex');
+    console.warn(
+      'SESSION_SECRET is not set in production; using an ephemeral random secret (sessions will reset on restart).',
+    );
+  } else {
+    resolvedSessionSecret = 'dev-only-session-secret-change-in-prod';
+  }
 }
 
 export const env = {
   ...data,
-  SESSION_SECRET: data.SESSION_SECRET ?? 'dev-only-session-secret-change-in-prod',
+  SESSION_SECRET: resolvedSessionSecret,
   IS_PROD: data.NODE_ENV === 'production',
   IS_TEST: data.NODE_ENV === 'test',
   CORS_ORIGINS: data.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
