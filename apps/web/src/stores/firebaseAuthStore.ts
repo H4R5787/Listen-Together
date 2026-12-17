@@ -16,6 +16,8 @@ interface FirebaseAuthState {
   logoutFirebaseUser: () => Promise<void>;
 }
 
+let inFlightSync: { uid: string; promise: Promise<boolean> } | null = null;
+
 export async function syncBackendAccountSession(
   user: Pick<User, 'uid' | 'email' | 'emailVerified'> & { getIdToken?: () => Promise<string> },
 ): Promise<boolean> {
@@ -25,14 +27,28 @@ export async function syncBackendAccountSession(
   if (typeof api?.exchangeFirebaseSession !== 'function') {
     return false;
   }
-  try {
-    const idToken = await user.getIdToken();
-    const res = await api.exchangeFirebaseSession(idToken);
-    useAuthStore.getState().setSession(res.user, res.token);
-    return true;
-  } catch {
-    return false;
+  if (inFlightSync && inFlightSync.uid === user.uid) {
+    return inFlightSync.promise;
   }
+
+  const getIdToken = user.getIdToken.bind(user);
+  const promise = (async () => {
+    try {
+      const idToken = await getIdToken();
+      const res = await api.exchangeFirebaseSession(idToken);
+      useAuthStore.getState().setSession(res.user, res.token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (inFlightSync?.promise === promise) {
+        inFlightSync = null;
+      }
+    }
+  })();
+
+  inFlightSync = { uid: user.uid, promise };
+  return promise;
 }
 
 export async function ensureRegisteredBackendSession(): Promise<boolean> {

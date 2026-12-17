@@ -179,6 +179,12 @@ export async function signInWithFirebaseGoogle(): Promise<FirebaseSignInResult |
   } catch (err) {
     const code = getFirebaseErrorCode(err);
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        return {
+          status: 'verified',
+          user: auth.currentUser,
+        };
+      }
       return null;
     }
     throw err;
