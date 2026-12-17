@@ -1,5 +1,7 @@
 import type {
   ChatMessageDTO,
+  GiphyStickerDTO,
+  MusicProviderType,
   PlaybackStateDTO,
   QueueItemDTO,
   RoomDTO,
@@ -16,11 +18,14 @@ export type ErrorCode =
   | 'INVALID_INPUT'
   | 'INVALID_INVITE_CODE'
   | 'ROOM_CLOSED'
+  | 'ROOM_FULL'
   | 'STALE_STATE'
   | 'RATE_LIMITED'
   | 'CONFLICT'
+  | 'NAME_TAKEN'
   | 'MUSIC_PROVIDER_NOT_CONFIGURED'
   | 'MUSIC_PROVIDER_ERROR'
+  | 'STICKER_PROVIDER_NOT_CONFIGURED'
   | 'TRACK_NOT_EMBEDDABLE'
   | 'INTERNAL_ERROR';
 
@@ -73,6 +78,10 @@ export interface ClientToServerEvents {
     payload: { roomId: string; expectedStateVersion?: number },
     ack?: (res: SocketAck<PlaybackStateDTO>) => void,
   ) => void;
+  'playback:previous': (
+    payload: { roomId: string; expectedStateVersion?: number },
+    ack?: (res: SocketAck<PlaybackStateDTO>) => void,
+  ) => void;
   'playback:trackEnded': (
     payload: { roomId: string; trackId: string; stateVersion: number },
     ack?: (res: SocketAck<PlaybackStateDTO>) => void,
@@ -81,7 +90,7 @@ export interface ClientToServerEvents {
     payload: {
       roomId: string;
       track: {
-        provider: 'YOUTUBE';
+        provider: MusicProviderType;
         providerTrackId: string;
         title: string;
         artist: string;
@@ -90,7 +99,13 @@ export interface ClientToServerEvents {
         isEmbeddable?: boolean;
       };
     },
-    ack?: (res: SocketAck<{ queue: QueueItemDTO[]; playback: PlaybackStateDTO }>) => void,
+    ack?: (
+      res: SocketAck<{
+        queue: QueueItemDTO[];
+        playedTracks?: QueueItemDTO[];
+        playback: PlaybackStateDTO;
+      }>,
+    ) => void,
   ) => void;
   'queue:remove': (
     payload: { roomId: string; queueItemId: string },
@@ -106,6 +121,10 @@ export interface ClientToServerEvents {
   ) => void;
   'chat:send': (
     payload: { roomId: string; message: string },
+    ack?: (res: SocketAck<ChatMessageDTO>) => void,
+  ) => void;
+  'chat:sendSticker': (
+    payload: { roomId: string; sticker: GiphyStickerDTO },
     ack?: (res: SocketAck<ChatMessageDTO>) => void,
   ) => void;
   'chat:reaction': (
@@ -145,7 +164,11 @@ export interface ServerToClientEvents {
     playback: PlaybackStateDTO;
     voteSkip: VoteSkipStateDTO;
   }) => void;
-  'queue:updated': (payload: { roomId: string; queue: QueueItemDTO[] }) => void;
+  'queue:updated': (payload: {
+    roomId: string;
+    queue: QueueItemDTO[];
+    playedTracks?: QueueItemDTO[];
+  }) => void;
   'queue:voteUpdated': (payload: { roomId: string; voteSkip: VoteSkipStateDTO }) => void;
   'chat:message': (payload: ChatMessageDTO) => void;
   'chat:reaction': (payload: ChatReactionBroadcast) => void;

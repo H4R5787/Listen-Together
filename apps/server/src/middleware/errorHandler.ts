@@ -40,6 +40,21 @@ export function errorHandler(
     return;
   }
 
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    (err as { status?: number }).status === 413
+  ) {
+    res.status(413).json({
+      error: {
+        code: 'INVALID_INPUT',
+        message: 'Uploaded file is too large (max 500 MB).',
+      },
+    });
+    return;
+  }
+
   logger.error({ err, path: req.path, method: req.method }, 'Unhandled server error');
   res.status(500).json({
     error: {

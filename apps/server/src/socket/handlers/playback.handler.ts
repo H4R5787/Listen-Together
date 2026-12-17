@@ -23,7 +23,11 @@ export function registerPlaybackHandlers(io: TypedSocketServer, socket: TypedSoc
       const { state, advanced } = await syncService.play(roomId, userId, expectedStateVersion);
 
       if (advanced) {
-        io.to(roomId).emit('queue:updated', { roomId, queue: advanced.queue });
+        io.to(roomId).emit('queue:updated', {
+          roomId,
+          queue: advanced.queue,
+          playedTracks: advanced.playedTracks,
+        });
         io.to(roomId).emit('playback:trackChanged', {
           roomId,
           previousTrackId: advanced.previousTrackId,
@@ -72,7 +76,11 @@ export function registerPlaybackHandlers(io: TypedSocketServer, socket: TypedSoc
       const { roomId, expectedStateVersion } = parsePayload(playbackControlSchema, raw);
       const advanced = await syncService.skip(roomId, userId, expectedStateVersion);
 
-      io.to(roomId).emit('queue:updated', { roomId, queue: advanced.queue });
+      io.to(roomId).emit('queue:updated', {
+        roomId,
+        queue: advanced.queue,
+        playedTracks: advanced.playedTracks,
+      });
       io.to(roomId).emit('playback:trackChanged', {
         roomId,
         previousTrackId: advanced.previousTrackId,
@@ -82,6 +90,34 @@ export function registerPlaybackHandlers(io: TypedSocketServer, socket: TypedSoc
       });
       io.to(roomId).emit('playback:state', advanced.playback);
       respondOk(ack, advanced.playback);
+    } catch (err) {
+      respondErr(socket, ack, err);
+    }
+  });
+
+  socket.on('playback:previous', async (raw, ack) => {
+    try {
+      checkSocketRateLimit(socket);
+      const { roomId, expectedStateVersion } = parsePayload(playbackControlSchema, raw);
+      const { state, advanced } = await syncService.previous(roomId, userId, expectedStateVersion);
+
+      if (advanced) {
+        io.to(roomId).emit('queue:updated', {
+          roomId,
+          queue: advanced.queue,
+          playedTracks: advanced.playedTracks,
+        });
+        io.to(roomId).emit('playback:trackChanged', {
+          roomId,
+          previousTrackId: advanced.previousTrackId,
+          currentTrack: advanced.currentTrack,
+          playback: advanced.playback,
+          voteSkip: advanced.voteSkip,
+        });
+      }
+
+      io.to(roomId).emit('playback:state', state);
+      respondOk(ack, state);
     } catch (err) {
       respondErr(socket, ack, err);
     }
@@ -99,7 +135,11 @@ export function registerPlaybackHandlers(io: TypedSocketServer, socket: TypedSoc
       );
 
       if (advanced && result) {
-        io.to(roomId).emit('queue:updated', { roomId, queue: result.queue });
+        io.to(roomId).emit('queue:updated', {
+          roomId,
+          queue: result.queue,
+          playedTracks: result.playedTracks,
+        });
         io.to(roomId).emit('playback:trackChanged', {
           roomId,
           previousTrackId: result.previousTrackId,

@@ -21,6 +21,7 @@ interface RoomState {
   participants: RoomParticipantDTO[];
   playback: PlaybackStateDTO | null;
   queue: QueueItemDTO[];
+  playedTracks: QueueItemDTO[];
   voteSkip: VoteSkipStateDTO | null;
   messages: ChatMessageDTO[];
   floatingReactions: FloatingReaction[];
@@ -39,10 +40,11 @@ interface RoomState {
   applyPlaybackState: (state: PlaybackStateDTO, force?: boolean) => void;
   setRoom: (room: RoomDTO) => void;
   setParticipants: (participants: RoomParticipantDTO[], newOwnerId?: string) => void;
-  setQueue: (queue: QueueItemDTO[]) => void;
+  setQueue: (queue: QueueItemDTO[], playedTracks?: QueueItemDTO[]) => void;
   setVoteSkip: (voteSkip: VoteSkipStateDTO) => void;
   appendMessage: (msg: ChatMessageDTO) => void;
   addReaction: (reaction: ChatReactionBroadcast) => void;
+  removeReaction: (id: string) => void;
   pruneReactions: (now: number) => void;
   setConnectionStatus: (status: ConnectionStatus) => void;
   setClockMetrics: (offsetMs: number, rttMs: number | null) => void;
@@ -59,6 +61,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
   participants: [],
   playback: null,
   queue: [],
+  playedTracks: [],
   voteSkip: null,
   messages: [],
   floatingReactions: [],
@@ -79,6 +82,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       participants: snapshot.participants,
       playback: snapshot.playback,
       queue: snapshot.queue,
+      playedTracks: snapshot.playedTracks ?? [],
       voteSkip: snapshot.voteSkip,
       messages: snapshot.recentMessages,
       lastAppliedVersion: snapshot.playback.stateVersion,
@@ -111,7 +115,11 @@ export const useRoomStore = create<RoomState>((set, get) => ({
           : state.room,
     })),
 
-  setQueue: (queue) => set({ queue }),
+  setQueue: (queue, playedTracks) =>
+    set((state) => ({
+      queue,
+      playedTracks: playedTracks ?? state.playedTracks,
+    })),
 
   setVoteSkip: (voteSkip) => set({ voteSkip }),
 
@@ -122,17 +130,28 @@ export const useRoomStore = create<RoomState>((set, get) => ({
     }),
 
   addReaction: (reaction) =>
+    set((state) => {
+      if (state.floatingReactions.some((r) => r.id === reaction.id)) {
+        return state;
+      }
+      return {
+        floatingReactions: [
+          ...state.floatingReactions.slice(-24),
+          { ...reaction, expiresAt: Date.now() + 3000 },
+        ],
+      };
+    }),
+
+  removeReaction: (id) =>
     set((state) => ({
-      floatingReactions: [
-        ...state.floatingReactions.slice(-15),
-        { ...reaction, expiresAt: Date.now() + 2400 },
-      ],
+      floatingReactions: state.floatingReactions.filter((r) => r.id !== id),
     })),
 
   pruneReactions: (now) =>
-    set((state) => ({
-      floatingReactions: state.floatingReactions.filter((r) => r.expiresAt > now),
-    })),
+    set((state) => {
+      const next = state.floatingReactions.filter((r) => r.expiresAt > now);
+      return next.length === state.floatingReactions.length ? state : { floatingReactions: next };
+    }),
 
   setConnectionStatus: (connectionStatus) => set({ connectionStatus }),
   setClockMetrics: (clockOffsetMs, rttMs) => set({ clockOffsetMs, rttMs }),
@@ -148,6 +167,7 @@ export const useRoomStore = create<RoomState>((set, get) => ({
       participants: [],
       playback: null,
       queue: [],
+      playedTracks: [],
       voteSkip: null,
       messages: [],
       floatingReactions: [],

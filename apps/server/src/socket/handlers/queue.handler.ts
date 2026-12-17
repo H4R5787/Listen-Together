@@ -22,13 +22,13 @@ export function registerQueueHandlers(io: TypedSocketServer, socket: TypedSocket
     try {
       checkSocketRateLimit(socket);
       const { roomId, track } = parsePayload(queueAddPayloadSchema, raw);
-      const { queue, playback, advanced } = await syncService.addTrackAndMaybeStart(
+      const { queue, playedTracks, playback, advanced } = await syncService.addTrackAndMaybeStart(
         roomId,
         userId,
         track,
       );
 
-      io.to(roomId).emit('queue:updated', { roomId, queue });
+      io.to(roomId).emit('queue:updated', { roomId, queue, playedTracks });
 
       if (advanced) {
         io.to(roomId).emit('playback:trackChanged', {
@@ -41,7 +41,7 @@ export function registerQueueHandlers(io: TypedSocketServer, socket: TypedSocket
         io.to(roomId).emit('playback:state', advanced.playback);
       }
 
-      respondOk(ack, { queue, playback });
+      respondOk(ack, { queue, playedTracks, playback });
     } catch (err) {
       respondErr(socket, ack, err);
     }
@@ -82,7 +82,11 @@ export function registerQueueHandlers(io: TypedSocketServer, socket: TypedSocket
       io.to(roomId).emit('queue:voteUpdated', { roomId, voteSkip });
 
       if (skipped && advanced) {
-        io.to(roomId).emit('queue:updated', { roomId, queue: advanced.queue });
+        io.to(roomId).emit('queue:updated', {
+          roomId,
+          queue: advanced.queue,
+          playedTracks: advanced.playedTracks,
+        });
         io.to(roomId).emit('playback:trackChanged', {
           roomId,
           previousTrackId: advanced.previousTrackId,

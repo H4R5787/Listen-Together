@@ -3,7 +3,24 @@ import type { ClientToServerEvents, ServerToClientEvents } from '@listen-togethe
 
 export type AppSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
-const WS_URL = import.meta.env.VITE_WS_URL ?? '';
+function resolveWsUrl(raw: string | undefined): string {
+  const value = (raw ?? '').trim();
+  if (!value) return '';
+  if (value.includes('localhost:4000') || value.includes('127.0.0.1:4000')) {
+    return '';
+  }
+  if (
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1' &&
+    (value.includes('localhost') || value.includes('127.0.0.1'))
+  ) {
+    return '';
+  }
+  return value;
+}
+
+const WS_URL = resolveWsUrl(import.meta.env.VITE_WS_URL);
 
 let socketInstance: AppSocket | null = null;
 

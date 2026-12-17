@@ -1,12 +1,20 @@
-import { useState, type FormEvent } from 'react';
-import type { QueueMode, RoomDTO, RoomPrivacy } from '@listen-together/shared';
-import { Settings, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  MAX_ROOM_PARTICIPANTS,
+  MIN_ROOM_PARTICIPANTS,
+  ROOM_CAPACITY_PRESETS,
+  type QueueMode,
+  type RoomDTO,
+  type RoomPrivacy,
+} from '@listen-together/shared';
+import { Settings, Trash2, Users, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { ConfirmDialog } from '../common/ConfirmDialog';
 
 interface RoomSettingsModalProps {
   open: boolean;
   room: RoomDTO;
+  participantCount?: number;
   isHost: boolean;
   onClose: () => void;
   onUpdated: (room: RoomDTO) => void;
@@ -17,6 +25,7 @@ interface RoomSettingsModalProps {
 export function RoomSettingsModal({
   open,
   room,
+  participantCount = 1,
   isHost,
   onClose,
   onUpdated,
@@ -27,6 +36,7 @@ export function RoomSettingsModal({
   const [privacy, setPrivacy] = useState<RoomPrivacy>(room.privacy);
   const [queueMode, setQueueMode] = useState<QueueMode>(room.queueMode);
   const [voteSkipThreshold, setVoteSkipThreshold] = useState(room.voteSkipThreshold);
+  const [maxParticipants, setMaxParticipants] = useState(room.maxParticipants ?? 10);
   const [allowParticipantControl, setAllowParticipantControl] = useState(
     room.allowParticipantControl,
   );
@@ -38,7 +48,21 @@ export function RoomSettingsModal({
   const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
   const [closing, setClosing] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    setName(room.name);
+    setPrivacy(room.privacy);
+    setQueueMode(room.queueMode);
+    setVoteSkipThreshold(room.voteSkipThreshold);
+    setMaxParticipants(room.maxParticipants ?? 10);
+    setAllowParticipantControl(room.allowParticipantControl);
+    setAllowParticipantQueue(room.allowParticipantQueue);
+    setError(null);
+  }, [open, room]);
+
   if (!open) return null;
+
+  const isHostOnly = queueMode === 'HOST_ONLY';
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -51,8 +75,12 @@ export function RoomSettingsModal({
         privacy,
         queueMode,
         voteSkipThreshold,
-        allowParticipantControl,
-        allowParticipantQueue,
+        maxParticipants: Math.min(
+          MAX_ROOM_PARTICIPANTS,
+          Math.max(MIN_ROOM_PARTICIPANTS, Number(maxParticipants) || room.maxParticipants || 10),
+        ),
+        allowParticipantControl: isHostOnly ? false : allowParticipantControl,
+        allowParticipantQueue: isHostOnly ? false : allowParticipantQueue,
       });
       onUpdated(res.room);
       onClose();
@@ -148,7 +176,51 @@ export function RoomSettingsModal({
                   <option value="FCFS">First Come, First Served</option>
                   <option value="TAKE_TURNS">Take Turns</option>
                   <option value="VOTE_SKIP">Vote to Skip</option>
+                  <option value="HOST_ONLY">Host Only</option>
                 </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <label
+                  htmlFor="settings-max-participants"
+                  className="flex items-center gap-1.5 font-medium text-zinc-300"
+                >
+                  <Users className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Max People in Room</span>
+                </label>
+                <span className="font-mono text-zinc-400">
+                  {participantCount} / {maxParticipants} in room
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {ROOM_CAPACITY_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!isHost}
+                    onClick={() => setMaxParticipants(preset)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-60 ${
+                      maxParticipants === preset
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+                <input
+                  id="settings-max-participants"
+                  type="number"
+                  min={Math.max(MIN_ROOM_PARTICIPANTS, participantCount)}
+                  max={MAX_ROOM_PARTICIPANTS}
+                  disabled={!isHost}
+                  value={maxParticipants}
+                  onChange={(e) => setMaxParticipants(Number(e.target.value))}
+                  className="ml-auto w-20 rounded-xl bg-obsidian-950 border border-white/[0.1] px-3 py-1.5 text-center font-mono text-xs text-white disabled:opacity-60"
+                />
               </div>
             </div>
 
@@ -162,7 +234,7 @@ export function RoomSettingsModal({
                 min={25}
                 max={100}
                 step={5}
-                disabled={!isHost}
+                disabled={!isHost || isHostOnly}
                 value={voteSkipThreshold}
                 onChange={(e) => setVoteSkipThreshold(Number(e.target.value))}
                 className="w-full accent-emerald-500 disabled:opacity-60"
@@ -170,12 +242,17 @@ export function RoomSettingsModal({
             </div>
 
             <div className="rounded-xl border border-white/[0.08] bg-obsidian-950/60 p-3.5 space-y-3">
+              {isHostOnly && (
+                <p className="text-xs text-amber-200">
+                  Host Only mode: only the host can control playback, skip, or manage the queue. Listeners can chat and suggest songs.
+                </p>
+              )}
               <label className="flex items-center justify-between text-sm text-zinc-200 cursor-pointer">
                 <span>Allow participants to control playback</span>
                 <input
                   type="checkbox"
-                  disabled={!isHost}
-                  checked={allowParticipantControl}
+                  disabled={!isHost || isHostOnly}
+                  checked={isHostOnly ? false : allowParticipantControl}
                   onChange={(e) => setAllowParticipantControl(e.target.checked)}
                   className="h-4 w-4 accent-emerald-500"
                 />
@@ -184,8 +261,8 @@ export function RoomSettingsModal({
                 <span>Allow participants to add to queue</span>
                 <input
                   type="checkbox"
-                  disabled={!isHost}
-                  checked={allowParticipantQueue}
+                  disabled={!isHost || isHostOnly}
+                  checked={isHostOnly ? false : allowParticipantQueue}
                   onChange={(e) => setAllowParticipantQueue(e.target.checked)}
                   className="h-4 w-4 accent-emerald-500"
                 />

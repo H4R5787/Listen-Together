@@ -5,9 +5,14 @@ import { Avatar } from '../common/Avatar';
 interface ParticipantsPanelProps {
   participants: RoomParticipantDTO[];
   currentUserId: string | undefined;
+  maxParticipants?: number;
 }
 
-export function ParticipantsPanel({ participants, currentUserId }: ParticipantsPanelProps) {
+export function ParticipantsPanel({
+  participants,
+  currentUserId,
+  maxParticipants,
+}: ParticipantsPanelProps) {
   const connectedCount = participants.filter((p) => p.isConnected).length;
 
   return (
@@ -16,6 +21,9 @@ export function ParticipantsPanel({ participants, currentUserId }: ParticipantsP
         <div className="flex items-center gap-2">
           <Users className="h-4 w-4 text-emerald-400" />
           <h2 className="text-sm font-semibold text-white">Listeners</h2>
+          <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] font-mono text-zinc-300">
+            {maxParticipants ? `${participants.length}/${maxParticipants}` : participants.length}
+          </span>
         </div>
         <span className="font-mono text-xs text-zinc-400">
           {connectedCount} online
@@ -47,7 +55,7 @@ export function ParticipantsPanel({ participants, currentUserId }: ParticipantsP
                   )}
                 </div>
                 <div className="text-[11px] text-zinc-500">
-                  {p.isConnected ? 'Listening' : 'Reconnecting'}
+                  {p.isConnected ? 'Online' : 'Reconnecting'}
                 </div>
               </div>
             </div>

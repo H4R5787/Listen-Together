@@ -5,8 +5,14 @@ import {
   type VoteSkipStateDTO,
 } from '@listen-together/shared';
 import {
+  FastForward,
+  Film,
+  Music,
   Pause,
   Play,
+  Rewind,
+  RotateCcw,
+  SkipBack,
   SkipForward,
   ThumbsUp,
   Volume2,
@@ -21,6 +27,8 @@ interface PlaybackControlsProps {
   currentUserId: string | undefined;
   canControl: boolean;
   canSkip: boolean;
+  canVoteSkip?: boolean;
+  isHostOnlyMode?: boolean;
   isVoteSkipMode: boolean;
   getEstimatedServerNow: () => number;
   playerAdapter: PlayerAdapter | null;
@@ -28,6 +36,8 @@ interface PlaybackControlsProps {
   onPause: () => void;
   onSeek: (positionMs: number) => void;
   onSkip: () => void;
+  onPrevious?: () => void;
+  onReplay?: () => void;
   onVoteSkip: () => void;
 }
 
@@ -37,6 +47,8 @@ export function PlaybackControls({
   currentUserId,
   canControl,
   canSkip,
+  canVoteSkip = true,
+  isHostOnlyMode = false,
   isVoteSkipMode,
   getEstimatedServerNow,
   playerAdapter,
@@ -44,9 +56,12 @@ export function PlaybackControls({
   onPause,
   onSeek,
   onSkip,
+  onPrevious,
+  onReplay,
   onVoteSkip,
 }: PlaybackControlsProps) {
   const [displayPosMs, setDisplayPosMs] = useState(0);
+  const [adapterDurationMs, setAdapterDurationMs] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [dragPosMs, setDragPosMs] = useState(0);
   const [volume, setVolume] = useState(85);
@@ -56,22 +71,35 @@ export function PlaybackControls({
     const updatePosition = () => {
       if (!playback || !playback.currentTrack) {
         setDisplayPosMs(0);
+        setAdapterDurationMs(0);
         return;
       }
       if (!isDragging) {
         setDisplayPosMs(computeExpectedPositionMs(playback, getEstimatedServerNow()));
+      }
+      if (playerAdapter) {
+        const secs = playerAdapter.getDurationSeconds();
+        if (Number.isFinite(secs) && secs > 0) {
+          setAdapterDurationMs(Math.round(secs * 1000));
+        }
       }
     };
 
     updatePosition();
     const id = window.setInterval(updatePosition, 250);
     return () => window.clearInterval(id);
-  }, [playback, isDragging, getEstimatedServerNow]);
+  }, [playback, isDragging, getEstimatedServerNow, playerAdapter]);
 
   const track = playback?.currentTrack ?? null;
-  const fallbackDuration = playerAdapter ? Math.round(playerAdapter.getDurationSeconds() * 1000) : 0;
-  const durationMs = track?.durationMs ?? (fallbackDuration > 0 ? fallbackDuration : 0);
+  const trackDurationMs = track?.durationMs && track.durationMs > 0 ? track.durationMs : 0;
+  const durationMs = trackDurationMs > 0 ? trackDurationMs : adapterDurationMs;
   const effectivePosMs = isDragging ? dragPosMs : displayPosMs;
+
+  const uploadExt =
+    track?.provider === 'UPLOAD'
+      ? (track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
+      : null;
+  const isUploadedVideo = uploadExt === 'MP4' || uploadExt === 'WEBM';
 
   const hasVoted = Boolean(
     currentUserId && voteSkip?.voterIds.includes(currentUserId),
@@ -115,15 +143,26 @@ export function PlaybackControls({
             alt={track.title}
             className="h-14 w-14 rounded-xl object-cover border border-white/10 shrink-0"
           />
+        ) : uploadExt ? (
+          <div className="h-14 w-14 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
+            {isUploadedVideo ? <Film className="h-6 w-6" /> : <Music className="h-6 w-6" />}
+          </div>
         ) : (
           <div className="h-14 w-14 rounded-xl bg-white/[0.05] border border-white/[0.08] shrink-0" />
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-base font-semibold text-white">
-            {track ? track.title : 'Waiting for a track'}
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate text-base font-semibold text-white">
+              {track ? track.title : 'Waiting for a track'}
+            </span>
+            {uploadExt && (
+              <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                {uploadExt}
+              </span>
+            )}
           </div>
           <div className="truncate text-xs sm:text-sm text-zinc-400">
-            {track ? track.artist : 'Add any song from the queue panel'}
+            {track ? track.artist : 'Add or upload a song from the queue panel'}
           </div>
         </div>
       </div>
@@ -165,12 +204,47 @@ export function PlaybackControls({
 
       {/* Transport & Social Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            disabled={!track || !canControl}
+            onClick={() => (onPrevious ? onPrevious() : onSeek(0))}
+            aria-label="Back"
+            title={canControl ? 'Previous track' : 'Host-only playback control'}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <SkipBack className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!track || !canControl}
+            onClick={() => (onReplay ? onReplay() : onSeek(0))}
+            aria-label="Replay"
+            title={canControl ? 'Replay from start' : 'Host-only playback control'}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!track || !canControl}
+            onClick={() => onSeek(Math.max(0, effectivePosMs - 10_000))}
+            aria-label="Rewind 10 seconds"
+            title={canControl ? 'Back 10s' : 'Host-only playback control'}
+            className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Rewind className="h-3.5 w-3.5" />
+            <span>10s</span>
+          </button>
+
           <button
             type="button"
             disabled={!track || !canControl}
             onClick={() => (playback?.isPlaying ? onPause() : onPlay())}
             aria-label={playback?.isPlaying ? 'Pause' : 'Play'}
+            title={canControl ? (playback?.isPlaying ? 'Pause' : 'Play') : 'Host-only playback control'}
             className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/15"
           >
             {playback?.isPlaying ? (
@@ -180,25 +254,41 @@ export function PlaybackControls({
             )}
           </button>
 
-          {canSkip && (
-            <button
-              type="button"
-              disabled={!track}
-              onClick={onSkip}
-              aria-label="Skip track"
-              title="Skip to next track"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-3.5 py-2.5 text-xs font-medium text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <SkipForward className="h-4 w-4" />
-              <span>Skip</span>
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={!track || !canControl}
+            onClick={() => {
+              const target =
+                durationMs > 0
+                  ? Math.min(durationMs, effectivePosMs + 10_000)
+                  : effectivePosMs + 10_000;
+              onSeek(target);
+            }}
+            aria-label="Fast forward 10 seconds"
+            title={canControl ? 'Forward 10s' : 'Host-only playback control'}
+            className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <span>10s</span>
+            <FastForward className="h-3.5 w-3.5" />
+          </button>
 
-          {track && (
+          <button
+            type="button"
+            disabled={!track || !canSkip}
+            onClick={onSkip}
+            aria-label="Skip track"
+            title={canSkip ? 'Skip to next track' : 'Host-only skip control'}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-3 text-xs font-medium text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <SkipForward className="h-4 w-4" />
+            <span>Skip</span>
+          </button>
+
+          {track && canVoteSkip && (
             <button
               type="button"
               onClick={onVoteSkip}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
                 hasVoted
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                   : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200'
@@ -241,7 +331,9 @@ export function PlaybackControls({
 
       {!canControl && (
         <p className="text-[11px] text-zinc-400">
-          Host-only playback controls enabled. Use Vote Skip or chat to suggest changes.
+          {isHostOnlyMode || !canVoteSkip
+            ? 'Host-only mode is active. Only the host can control playback or change songs — use chat to suggest a song.'
+            : 'Host-only playback controls enabled. Use Vote Skip or chat to suggest changes.'}
         </p>
       )}
     </div>

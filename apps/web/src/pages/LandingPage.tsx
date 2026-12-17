@@ -10,6 +10,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { Navbar } from '../components/layout/Navbar';
+import { useFirebaseAuthStore } from '../stores/firebaseAuthStore';
 
 const SYNC_STEPS = [
   {
@@ -54,6 +55,8 @@ const FEATURES = [
 ];
 
 export function LandingPage() {
+  const firebaseUser = useFirebaseAuthStore((s) => s.firebaseUser);
+
   return (
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
       <Navbar />
@@ -98,6 +101,15 @@ export function LandingPage() {
               >
                 Join with Room Code
               </Link>
+              {firebaseUser && (
+                <Link
+                  to="/profile"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 px-7 py-3.5 text-sm font-semibold text-emerald-300 transition"
+                >
+                  <ListMusic className="h-4 w-4" />
+                  My Profile &amp; Playlists
+                </Link>
+              )}
             </div>
           </div>
         </section>

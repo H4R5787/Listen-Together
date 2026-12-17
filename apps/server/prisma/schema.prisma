@@ -16,6 +16,7 @@ enum QueueMode {
   FCFS
   TAKE_TURNS
   VOTE_SKIP
+  HOST_ONLY
 }
 
 enum ParticipantRole {
@@ -25,6 +26,7 @@ enum ParticipantRole {
 
 enum MusicProvider {
   YOUTUBE
+  UPLOAD
 }
 
 enum QueueItemStatus {
@@ -52,6 +54,7 @@ model User {
   participations RoomParticipant[]
   addedTracks    QueueItem[]       @relation("QueueAddedBy")
   chatMessages   ChatMessage[]
+  savedPlaylists SavedPlaylist[]
 
   @@index([createdAt])
 }
@@ -64,6 +67,7 @@ model Room {
   privacy                 RoomPrivacy @default(PRIVATE)
   queueMode               QueueMode   @default(FCFS)
   voteSkipThreshold       Int         @default(60)
+  maxParticipants         Int         @default(10)
   allowParticipantControl Boolean     @default(true)
   allowParticipantQueue   Boolean     @default(true)
   isClosed                Boolean     @default(false)
@@ -110,6 +114,7 @@ model Track {
 
   queueItems     QueueItem[]
   playingInRooms PlaybackState[]
+  playlistTracks SavedPlaylistTrack[]
 
   @@unique([provider, providerTrackId])
 }
@@ -157,4 +162,40 @@ model PlaybackState {
 
   room         Room   @relation(fields: [roomId], references: [id], onDelete: Cascade)
   currentTrack Track? @relation(fields: [currentTrackId], references: [id], onDelete: SetNull)
+}
+
+model AdminCredential {
+  id           String   @id @db.VarChar(32)
+  username     String   @db.VarChar(64)
+  email        String?  @db.VarChar(254)
+  passwordHash String   @db.VarChar(256)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model SavedPlaylist {
+  id          String   @id @default(uuid()) @db.Uuid
+  ownerId     String   @db.Uuid
+  name        String   @db.VarChar(64)
+  description String?  @db.VarChar(200)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner  User                 @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tracks SavedPlaylistTrack[]
+
+  @@index([ownerId, updatedAt])
+}
+
+model SavedPlaylistTrack {
+  id         String   @id @default(uuid()) @db.Uuid
+  playlistId String   @db.Uuid
+  trackId    String   @db.Uuid
+  position   Int
+  addedAt    DateTime @default(now())
+
+  playlist SavedPlaylist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track    Track         @relation(fields: [trackId], references: [id], onDelete: Restrict)
+
+  @@index([playlistId, position])
 }

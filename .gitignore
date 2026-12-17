@@ -15,6 +15,8 @@ build/
 
 # Logs & Runtime
 logs/
+uploads/
+.data/
 *.log
 npm-debug.log*
 playwright-report/

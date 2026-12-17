@@ -18,6 +18,12 @@ export function JoinRoomPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (user?.displayName && !displayName) {
+      setDisplayName(user.displayName);
+    }
+  }, [user?.displayName, displayName]);
+
+  useEffect(() => {
     if (paramCode) {
       setInviteCode(formatInviteCode(paramCode));
     }
@@ -40,8 +46,13 @@ export function JoinRoomPage() {
     setSubmitting(true);
     setError(null);
     try {
-      if (!user || user.displayName !== trimmedUser) {
+      if (!user) {
         const authRes = await api.createGuestSession(trimmedUser);
+        setSession(authRes.user, authRes.token);
+      } else if (user.displayName !== trimmedUser) {
+        const authRes = user.isGuest
+          ? await api.createGuestSession(trimmedUser)
+          : await api.updateProfileDisplayName(trimmedUser);
         setSession(authRes.user, authRes.token);
       }
 

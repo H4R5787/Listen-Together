@@ -1,10 +1,10 @@
 export type RoomPrivacy = 'PRIVATE' | 'UNLISTED';
 
-export type QueueMode = 'FCFS' | 'TAKE_TURNS' | 'VOTE_SKIP';
+export type QueueMode = 'FCFS' | 'TAKE_TURNS' | 'VOTE_SKIP' | 'HOST_ONLY';
 
 export type ParticipantRole = 'HOST' | 'PARTICIPANT';
 
-export type MusicProviderType = 'YOUTUBE';
+export type MusicProviderType = 'YOUTUBE' | 'UPLOAD';
 
 export type ChatMessageType = 'TEXT' | 'REACTION' | 'SYSTEM';
 
@@ -85,6 +85,7 @@ export interface RoomSettingsDTO {
   privacy: RoomPrivacy;
   queueMode: QueueMode;
   voteSkipThreshold: number;
+  maxParticipants: number;
   allowParticipantControl: boolean;
   allowParticipantQueue: boolean;
 }
@@ -97,10 +98,20 @@ export interface RoomDTO {
   privacy: RoomPrivacy;
   queueMode: QueueMode;
   voteSkipThreshold: number;
+  maxParticipants: number;
   allowParticipantControl: boolean;
   allowParticipantQueue: boolean;
   isClosed: boolean;
   createdAt: string;
+}
+
+export interface GiphyStickerDTO {
+  id: string;
+  title: string;
+  previewUrl: string;
+  url: string;
+  width?: number;
+  height?: number;
 }
 
 export interface ChatMessageDTO {
@@ -111,6 +122,7 @@ export interface ChatMessageDTO {
   senderAvatarUrl: string | null;
   message: string;
   type: ChatMessageType;
+  sticker?: GiphyStickerDTO | null;
   createdAt: string;
 }
 
@@ -119,6 +131,136 @@ export interface RoomSnapshotDTO {
   participants: RoomParticipantDTO[];
   playback: PlaybackStateDTO;
   queue: QueueItemDTO[];
+  playedTracks?: QueueItemDTO[];
   voteSkip: VoteSkipStateDTO;
   recentMessages: ChatMessageDTO[];
+}
+
+export interface AdminParticipantSummaryDTO {
+  id: string;
+  userId: string;
+  displayName: string;
+  role: ParticipantRole;
+  isConnected: boolean;
+  joinedAt: string;
+  lastSeenAt: string;
+}
+
+export interface AdminRoomSummaryDTO {
+  id: string;
+  name: string;
+  inviteCode: string;
+  privacy: RoomPrivacy;
+  queueMode: QueueMode;
+  maxParticipants: number;
+  isClosed: boolean;
+  createdAt: string;
+  hostId: string;
+  hostName: string;
+  hostConnected: boolean;
+  connectedCount: number;
+  participantCount: number;
+  isPlaying: boolean;
+  currentTrackTitle: string | null;
+  currentTrackProvider: MusicProviderType | null;
+  queuedCount: number;
+  playedCount: number;
+  chatMessageCount: number;
+  uploadedFilesCount: number;
+  uploadedBytes: number;
+  participants: AdminParticipantSummaryDTO[];
+}
+
+export interface AdminUserSummaryDTO {
+  id: string;
+  displayName: string;
+  isGuest: boolean;
+  isConnected: boolean;
+  isHost: boolean;
+  activeRoomsCount: number;
+  hostedRoomsCount: number;
+  roomNames: string[];
+  tracksAddedCount: number;
+  chatMessagesCount: number;
+  createdAt: string;
+}
+
+export interface AdminOverviewStatsDTO {
+  activeRooms: number;
+  closedRooms: number;
+  totalRooms: number;
+  playingRooms: number;
+  activeHosts: number;
+  connectedHosts: number;
+  connectedPeople: number;
+  totalParticipantsInActiveRooms: number;
+  liveSockets: number;
+  totalUsers: number;
+  tracksQueued: number;
+  tracksPlayed: number;
+  totalTracksHandled: number;
+  totalChatMessages: number;
+  uploadedMediaCount: number;
+  uploadedMediaBytes: number;
+  serverUptimeSeconds: number;
+  memoryRssMb: number;
+  databaseMode: 'postgres' | 'in-memory';
+  generatedAt: string;
+}
+
+export interface AdminDashboardDTO {
+  overview: AdminOverviewStatsDTO;
+  rooms: AdminRoomSummaryDTO[];
+  users: AdminUserSummaryDTO[];
+}
+
+export interface AdminMediaSummaryDTO {
+  fileId: string;
+  originalName: string;
+  kind: 'audio' | 'video';
+  mimeType: string;
+  sizeBytes: number;
+  uploadedByUserId: string;
+  createdAt: string;
+}
+
+export interface AdminRoomDetailDTO {
+  room: RoomDTO;
+  hostName: string;
+  hostConnected: boolean;
+  participants: AdminParticipantSummaryDTO[];
+  playback: PlaybackStateDTO | null;
+  queue: QueueItemDTO[];
+  playedTracks: QueueItemDTO[];
+  messages: ChatMessageDTO[];
+  mediaFiles: AdminMediaSummaryDTO[];
+}
+
+export interface AdminProfileDTO {
+  username: string;
+  email: string | null;
+}
+
+export interface AdminAuthStatusDTO {
+  setupRequired: boolean;
+  envConfigured: boolean;
+}
+
+export interface SavedPlaylistTrackDTO {
+  id: string;
+  playlistId: string;
+  track: TrackDTO;
+  position: number;
+  addedAt: string;
+}
+
+export interface SavedPlaylistDTO {
+  id: string;
+  ownerId: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  tracks: SavedPlaylistTrackDTO[];
+  createdAt: string;
+  updatedAt: string;
 }

@@ -1,5 +1,5 @@
 import type { Socket } from 'socket.io';
-import type { ZodSchema } from 'zod';
+import type { z } from 'zod';
 import type {
   ClientToServerEvents,
   ServerToClientEvents,
@@ -53,7 +53,7 @@ export function respondOk<T>(
   }
 }
 
-export function parsePayload<T>(schema: ZodSchema<T>, raw: unknown): T {
+export function parsePayload<S extends z.ZodTypeAny>(schema: S, raw: unknown): z.output<S> {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     throw new AppError(400, 'INVALID_INPUT', 'Invalid socket event payload', parsed.error.flatten());

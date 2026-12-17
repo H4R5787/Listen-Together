@@ -1,7 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import type { QueueMode, RoomDTO, RoomPrivacy } from '@listen-together/shared';
-import { ArrowLeft, Settings } from 'lucide-react';
+import {
+  MAX_ROOM_PARTICIPANTS,
+  MIN_ROOM_PARTICIPANTS,
+  ROOM_CAPACITY_PRESETS,
+  type QueueMode,
+  type RoomDTO,
+  type RoomPrivacy,
+} from '@listen-together/shared';
+import { ArrowLeft, Settings, Users } from 'lucide-react';
 import { Navbar } from '../components/layout/Navbar';
 import { api } from '../lib/api';
 import { useAuthStore } from '../stores/authStore';
@@ -16,6 +23,8 @@ export function RoomSettingsPage() {
   const [privacy, setPrivacy] = useState<RoomPrivacy>('PRIVATE');
   const [queueMode, setQueueMode] = useState<QueueMode>('FCFS');
   const [voteSkipThreshold, setVoteSkipThreshold] = useState(60);
+  const [maxParticipants, setMaxParticipants] = useState(10);
+  const [participantCount, setParticipantCount] = useState(1);
   const [allowParticipantControl, setAllowParticipantControl] = useState(true);
   const [allowParticipantQueue, setAllowParticipantQueue] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -32,6 +41,8 @@ export function RoomSettingsPage() {
         setPrivacy(snap.room.privacy);
         setQueueMode(snap.room.queueMode);
         setVoteSkipThreshold(snap.room.voteSkipThreshold);
+        setMaxParticipants(snap.room.maxParticipants ?? 10);
+        setParticipantCount(snap.participants.length);
         setAllowParticipantControl(snap.room.allowParticipantControl);
         setAllowParticipantQueue(snap.room.allowParticipantQueue);
       })
@@ -49,14 +60,19 @@ export function RoomSettingsPage() {
 
     setSaving(true);
     setError(null);
+    const isHostOnly = queueMode === 'HOST_ONLY';
     try {
       await api.updateRoomSettings(roomId, {
         name: name.trim(),
         privacy,
         queueMode,
         voteSkipThreshold,
-        allowParticipantControl,
-        allowParticipantQueue,
+        maxParticipants: Math.min(
+          MAX_ROOM_PARTICIPANTS,
+          Math.max(MIN_ROOM_PARTICIPANTS, Number(maxParticipants) || 10),
+        ),
+        allowParticipantControl: isHostOnly ? false : allowParticipantControl,
+        allowParticipantQueue: isHostOnly ? false : allowParticipantQueue,
       });
       navigate(`/room/${roomId}`);
     } catch (err) {
@@ -126,7 +142,46 @@ export function RoomSettingsPage() {
                     <option value="FCFS">First Come, First Served</option>
                     <option value="TAKE_TURNS">Take Turns</option>
                     <option value="VOTE_SKIP">Vote to Skip</option>
+                    <option value="HOST_ONLY">Host Only</option>
                   </select>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="flex items-center gap-1.5 text-zinc-300">
+                    <Users className="h-3.5 w-3.5 text-emerald-400" />
+                    Max People in Room
+                  </span>
+                  <span className="font-mono text-zinc-400">
+                    {participantCount} / {maxParticipants} in room
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ROOM_CAPACITY_PRESETS.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={!isHost}
+                      onClick={() => setMaxParticipants(preset)}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-60 ${
+                        maxParticipants === preset
+                          ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                          : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={Math.max(MIN_ROOM_PARTICIPANTS, participantCount)}
+                    max={MAX_ROOM_PARTICIPANTS}
+                    disabled={!isHost}
+                    value={maxParticipants}
+                    onChange={(e) => setMaxParticipants(Number(e.target.value))}
+                    className="ml-auto w-20 rounded-xl bg-obsidian-900 border border-white/[0.1] px-3 py-1.5 text-center font-mono text-xs text-white disabled:opacity-60"
+                  />
                 </div>
               </div>
 
@@ -140,10 +195,10 @@ export function RoomSettingsPage() {
                   min={25}
                   max={100}
                   step={5}
-                  disabled={!isHost}
+                  disabled={!isHost || queueMode === 'HOST_ONLY'}
                   value={voteSkipThreshold}
                   onChange={(e) => setVoteSkipThreshold(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
+                  className="w-full accent-emerald-500 disabled:opacity-60"
                 />
               </div>
 
@@ -151,8 +206,8 @@ export function RoomSettingsPage() {
                 <span>Allow participants to control playback</span>
                 <input
                   type="checkbox"
-                  disabled={!isHost}
-                  checked={allowParticipantControl}
+                  disabled={!isHost || queueMode === 'HOST_ONLY'}
+                  checked={queueMode === 'HOST_ONLY' ? false : allowParticipantControl}
                   onChange={(e) => setAllowParticipantControl(e.target.checked)}
                   className="h-4 w-4 accent-emerald-500"
                 />
@@ -162,8 +217,8 @@ export function RoomSettingsPage() {
                 <span>Allow participants to add to queue</span>
                 <input
                   type="checkbox"
-                  disabled={!isHost}
-                  checked={allowParticipantQueue}
+                  disabled={!isHost || queueMode === 'HOST_ONLY'}
+                  checked={queueMode === 'HOST_ONLY' ? false : allowParticipantQueue}
                   onChange={(e) => setAllowParticipantQueue(e.target.checked)}
                   className="h-4 w-4 accent-emerald-500"
                 />

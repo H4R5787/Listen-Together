@@ -146,7 +146,10 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
         height: '100%',
         playerVars: {
           autoplay: 0,
-          controls: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          iv_load_policy: 3,
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
@@ -200,19 +203,34 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
   }
 
   play(): void {
-    if (!this.ready || !this.player) return;
+    if (!this.ready || !this.player) {
+      if (this.pendingLoad) {
+        this.pendingLoad.autoPlay = true;
+      }
+      return;
+    }
     this.player.playVideo();
     this.scheduleAutoplayCheck();
   }
 
   pause(): void {
     this.clearAutoplayTimer();
-    if (!this.ready || !this.player) return;
+    if (!this.ready || !this.player) {
+      if (this.pendingLoad) {
+        this.pendingLoad.autoPlay = false;
+      }
+      return;
+    }
     this.player.pauseVideo();
   }
 
   seekTo(seconds: number): void {
-    if (!this.ready || !this.player || !this.currentVideoId) return;
+    if (!this.ready || !this.player || !this.currentVideoId) {
+      if (this.pendingLoad) {
+        this.pendingLoad.startSeconds = Math.max(0, seconds);
+      }
+      return;
+    }
     this.player.seekTo(Math.max(0, seconds), true);
   }
 

@@ -3,12 +3,14 @@ import {
   canRemoveQueueItem,
   canReorderQueue,
   orderQueueItems,
+  type MusicProviderType,
   type QueueItemDTO,
   type QueueMode,
   type TrackDTO,
 } from '@listen-together/shared';
 import { prisma } from '../../db/prisma.js';
 import { AppError } from '../../utils/errors.js';
+import { mediaService } from '../music/media.service.js';
 import { musicService } from '../music/music.service.js';
 import { roomRepository } from '../rooms/room.repository.js';
 import { roomService } from '../rooms/room.service.js';
@@ -22,7 +24,7 @@ export class QueueService {
     roomId: string,
     userId: string,
     trackInput: {
-      provider: 'YOUTUBE';
+      provider: MusicProviderType;
       providerTrackId: string;
       title: string;
       artist: string;
@@ -40,6 +42,10 @@ export class QueueService {
 
     if (trackInput.isEmbeddable === false) {
       throw new AppError(400, 'TRACK_NOT_EMBEDDABLE', 'This track cannot be embedded');
+    }
+
+    if (trackInput.provider === 'UPLOAD') {
+      mediaService.assertMediaBelongsToRoom(roomId, trackInput.providerTrackId);
     }
 
     const track = await musicService.upsertTrack(trackInput);
@@ -74,6 +80,27 @@ export class QueueService {
 
     if (!canRemoveQueueItem(participant.role, userId, item.addedById, room)) {
       throw new AppError(403, 'FORBIDDEN', 'You do not have permission to remove this track');
+    }
+
+    await prisma.queueItem.update({
+      where: { id: item.id },
+      data: { status: 'REMOVED' },
+    });
+
+    return this.rebalanceQueueForMode(roomId, room.queueMode);
+  }
+
+  async adminRemoveItem(roomId: string, queueItemId: string): Promise<QueueItemDTO[]> {
+    const room = await roomRepository.findById(roomId);
+    if (!room) {
+      throw new AppError(404, 'NOT_FOUND', 'Room not found');
+    }
+
+    const item = await prisma.queueItem.findFirst({
+      where: { id: queueItemId, roomId, status: 'QUEUED' },
+    });
+    if (!item) {
+      throw new AppError(404, 'NOT_FOUND', 'Queue item not found');
     }
 
     await prisma.queueItem.update({
@@ -153,6 +180,49 @@ export class QueueService {
       nextTrack: head.track,
       nextAddedById: head.addedById,
       queue: remaining,
+    };
+  }
+
+  async stepBackToPreviousTrack(roomId: string): Promise<{
+    previousTrack: TrackDTO | null;
+    previousAddedById: string | null;
+    queue: QueueItemDTO[];
+  }> {
+    const played = await roomRepository.listPlayedItems(roomId);
+    const lastPlayed = played[played.length - 1];
+    if (!lastPlayed) {
+      const queue = await roomRepository.listQueuedItems(roomId);
+      return { previousTrack: null, previousAddedById: null, queue };
+    }
+
+    const currentQueued = await roomRepository.listQueuedItems(roomId);
+
+    await prisma.$transaction(async (tx) => {
+      for (let idx = 0; idx < currentQueued.length; idx += 1) {
+        await tx.queueItem.update({
+          where: { id: currentQueued[idx]!.id },
+          data: { position: idx + 1 },
+        });
+      }
+
+      await tx.queueItem.updateMany({
+        where: { roomId, status: 'PLAYING' },
+        data: { status: 'QUEUED', position: 0 },
+      });
+
+      await tx.queueItem.update({
+        where: { id: lastPlayed.id },
+        data: { status: 'PLAYING' },
+      });
+    });
+
+    const queue = await roomRepository.listQueuedItems(roomId);
+    await this.persistPositions(queue);
+
+    return {
+      previousTrack: lastPlayed.track,
+      previousAddedById: lastPlayed.addedById,
+      queue: queue.map((item, idx) => ({ ...item, position: idx })),
     };
   }
 

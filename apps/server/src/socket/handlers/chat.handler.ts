@@ -1,6 +1,7 @@
 import {
   chatReactionPayloadSchema,
   chatSendPayloadSchema,
+  chatSendStickerPayloadSchema,
 } from '@listen-together/shared';
 import { chatService } from '../../modules/chat/chat.service.js';
 import {
@@ -20,6 +21,19 @@ export function registerChatHandlers(io: TypedSocketServer, socket: TypedSocket)
       checkSocketRateLimit(socket, 25, 10_000);
       const { roomId, message } = parsePayload(chatSendPayloadSchema, raw);
       const created = await chatService.sendMessage(roomId, userId, message);
+
+      io.to(roomId).emit('chat:message', created);
+      respondOk(ack, created);
+    } catch (err) {
+      respondErr(socket, ack, err);
+    }
+  });
+
+  socket.on('chat:sendSticker', async (raw, ack) => {
+    try {
+      checkSocketRateLimit(socket, 25, 10_000);
+      const { roomId, sticker } = parsePayload(chatSendStickerPayloadSchema, raw);
+      const created = await chatService.sendSticker(roomId, userId, sticker);
 
       io.to(roomId).emit('chat:message', created);
       respondOk(ack, created);

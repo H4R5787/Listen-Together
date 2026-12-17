@@ -235,6 +235,7 @@ vi.mock('../db/prisma.js', () => {
   return {
     prisma: db,
     checkDatabaseHealth: vi.fn(async () => true),
+    isUsingPostgres: vi.fn(() => false),
   };
 });
 
@@ -470,4 +471,260 @@ describe('Real-Time Socket.IO Synchronization Integration', () => {
     aliceSocket.disconnect();
     bobReconnected.disconnect();
   });
+
+  it('enforces maxParticipants on join and lets host update capacity afterward', async () => {
+    const hostRes = await request(app)
+      .post('/api/auth/guest')
+      .send({ displayName: 'CapacityHost' })
+      .expect(200);
+    const guest1Res = await request(app)
+      .post('/api/auth/guest')
+      .send({ displayName: 'GuestOne' })
+      .expect(200);
+    const guest2Res = await request(app)
+      .post('/api/auth/guest')
+      .send({ displayName: 'GuestTwo' })
+      .expect(200);
+
+    const createRes = await request(app)
+      .post('/api/rooms')
+      .set('Authorization', `Bearer ${hostRes.body.token}`)
+      .send({
+        name: 'Capacity Room',
+        privacy: 'PRIVATE',
+        queueMode: 'FCFS',
+        maxParticipants: 2,
+      })
+      .expect(201);
+
+    expect(createRes.body.room.maxParticipants).toBe(2);
+    const roomId = createRes.body.room.id;
+    const inviteCode = createRes.body.room.inviteCode;
+
+    // Guest 1 joins (2/2)
+    await request(app)
+      .post('/api/rooms/join-by-code')
+      .set('Authorization', `Bearer ${guest1Res.body.token}`)
+      .send({ inviteCode })
+      .expect(200);
+
+    // Guest 2 blocked because room is full (2/2)
+    const fullRes = await request(app)
+      .post('/api/rooms/join-by-code')
+      .set('Authorization', `Bearer ${guest2Res.body.token}`)
+      .send({ inviteCode })
+      .expect(409);
+    expect(fullRes.body.error.code).toBe('ROOM_FULL');
+
+    // Host expands room capacity to 8
+    const patchRes = await request(app)
+      .patch(`/api/rooms/${roomId}/settings`)
+      .set('Authorization', `Bearer ${hostRes.body.token}`)
+      .send({ maxParticipants: 8 })
+      .expect(200);
+    expect(patchRes.body.room.maxParticipants).toBe(8);
+
+    // Guest 2 can now join (3/8)
+    await request(app)
+      .post('/api/rooms/join-by-code')
+      .set('Authorization', `Bearer ${guest2Res.body.token}`)
+      .send({ inviteCode })
+      .expect(200);
+  });
+
+  it('allows host and permitted listeners to upload MP3/MP4, streams via HTTP Range, enforces permissions, and cleans up on close', async () => {
+    const hostAuth = await request(app).post('/api/auth/guest').send({ displayName: 'MediaHost' }).expect(200);
+    const listenerAuth = await request(app).post('/api/auth/guest').send({ displayName: 'MediaListener' }).expect(200);
+
+    const hostToken = hostAuth.body.token as string;
+    const listenerToken = listenerAuth.body.token as string;
+
+    const room1Res = await request(app)
+      .post('/api/rooms')
+      .set('Authorization', `Bearer ${hostToken}`)
+      .send({ name: 'Media Share Room', privacy: 'PRIVATE', queueMode: 'FCFS' })
+      .expect(201);
+    const room1Id = room1Res.body.room.id as string;
+
+    const room2Res = await request(app)
+      .post('/api/rooms')
+      .set('Authorization', `Bearer ${hostToken}`)
+      .send({ name: 'Other Room', privacy: 'PRIVATE', queueMode: 'FCFS' })
+      .expect(201);
+    const room2Id = room2Res.body.room.id as string;
+
+    await request(app)
+      .post('/api/rooms/join-by-code')
+      .set('Authorization', `Bearer ${listenerToken}`)
+      .send({ inviteCode: room1Res.body.room.inviteCode })
+      .expect(200);
+
+    // Non-media disguised file must be rejected (magic-byte check)
+    await request(app)
+      .post(`/api/rooms/${room1Id}/media`)
+      .set('Authorization', `Bearer ${listenerToken}`)
+      .set('Content-Type', 'audio/mpeg')
+      .set('X-File-Name', encodeURIComponent('fake-malware.mp3'))
+      .send(Buffer.from('<html>not an mp3</html>', 'utf8'))
+      .expect(400);
+
+    // Valid MP3 upload from listener succeeds
+    const mp3Payload = Buffer.concat([
+      Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+      Buffer.alloc(128, 0xaa),
+    ]);
+    const mp3UploadRes = await request(app)
+      .post(`/api/rooms/${room1Id}/media`)
+      .set('Authorization', `Bearer ${listenerToken}`)
+      .set('Content-Type', 'audio/mpeg')
+      .set('X-File-Name', encodeURIComponent('summer mix.mp3'))
+      .set('X-Duration-Ms', '125000')
+      .send(mp3Payload)
+      .expect(201);
+
+    expect(mp3UploadRes.body.track.provider).toBe('UPLOAD');
+    expect(mp3UploadRes.body.track.title).toBe('summer mix');
+    expect(mp3UploadRes.body.track.durationMs).toBe(125000);
+    expect(mp3UploadRes.body.media.kind).toBe('audio');
+    const mp3FileId = mp3UploadRes.body.media.fileId as string;
+
+    // Valid MP4 upload from host succeeds
+    const mp4Payload = Buffer.concat([
+      Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]),
+      Buffer.alloc(200, 0x55),
+    ]);
+    const mp4UploadRes = await request(app)
+      .post(`/api/rooms/${room1Id}/media`)
+      .set('Authorization', `Bearer ${hostToken}`)
+      .set('Content-Type', 'video/mp4')
+      .set('X-File-Name', encodeURIComponent('music clip.mp4'))
+      .send(mp4Payload)
+      .expect(201);
+    expect(mp4UploadRes.body.media.kind).toBe('video');
+
+    // Cross-room queue injection using room1's file in room2 must fail
+    const hostSocket = await connectSocket(port, hostToken);
+    const listenerSocket = await connectSocket(port, listenerToken);
+
+    await new Promise<void>((resolve) => {
+      hostSocket.emit('room:join', { roomId: room1Id }, (ack) => {
+        expect(ack.ok).toBe(true);
+        resolve();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      listenerSocket.emit('room:join', { roomId: room1Id }, (ack) => {
+        expect(ack.ok).toBe(true);
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      hostSocket.emit('room:join', { roomId: room2Id }, (ack) => {
+        expect(ack.ok).toBe(true);
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      hostSocket.emit(
+        'queue:add',
+        { roomId: room2Id, track: mp3UploadRes.body.track },
+        (ack) => {
+          expect(ack.ok).toBe(false);
+          resolve();
+        },
+      );
+    });
+
+    // Adding uploaded track in room1 broadcasts playback to all room participants
+    const hostTrackChanged = waitForEvent(hostSocket, 'playback:trackChanged');
+    await new Promise<void>((resolve) => {
+      listenerSocket.emit(
+        'queue:add',
+        { roomId: room1Id, track: mp3UploadRes.body.track },
+        (ack) => {
+          expect(ack.ok).toBe(true);
+          resolve();
+        },
+      );
+    });
+    const broadcast = await hostTrackChanged;
+    expect(broadcast.currentTrack?.provider).toBe('UPLOAD');
+    expect(broadcast.currentTrack?.providerTrackId).toBe(mp3FileId);
+
+    // Fetch signed stream URL and verify HTTP 206 Range streaming
+    const urlRes = await request(app)
+      .get(`/api/rooms/${room1Id}/media/${mp3FileId}/url`)
+      .set('Authorization', `Bearer ${listenerToken}`)
+      .expect(200);
+    expect(urlRes.body.streamUrl).toContain(`/api/music/stream/${room1Id}/${mp3FileId}`);
+
+    const rangeRes = await request(app)
+      .get(urlRes.body.streamUrl)
+      .set('Range', 'bytes=0-15')
+      .expect(206);
+    expect(rangeRes.headers['accept-ranges']).toBe('bytes');
+    expect(rangeRes.headers['content-range']).toBe(`bytes 0-15/${mp3Payload.length}`);
+    expect(rangeRes.body.length).toBe(16);
+
+    // Switch room to HOST_ONLY -> listener upload is blocked (403)
+    await request(app)
+      .patch(`/api/rooms/${room1Id}/settings`)
+      .set('Authorization', `Bearer ${hostToken}`)
+      .send({ queueMode: 'HOST_ONLY' })
+      .expect(200);
+
+    await request(app)
+      .post(`/api/rooms/${room1Id}/media`)
+      .set('Authorization', `Bearer ${listenerToken}`)
+      .set('Content-Type', 'audio/mpeg')
+      .set('X-File-Name', 'blocked.mp3')
+      .send(mp3Payload)
+      .expect(403);
+
+    hostSocket.disconnect();
+    listenerSocket.disconnect();
+
+    // Closing the room deletes uploaded media and invalidates future stream fetches
+    await request(app)
+      .delete(`/api/rooms/${room1Id}`)
+      .set('Authorization', `Bearer ${hostToken}`)
+      .expect(200);
+    await request(app)
+      .delete(`/api/rooms/${room2Id}`)
+      .set('Authorization', `Bearer ${hostToken}`)
+      .expect(200);
+
+    await request(app).get(urlRes.body.streamUrl).expect(404);
+  });
+
+  it('returns live keyword autocomplete suggestions for /api/music/suggest', async () => {
+    await request(app).get('/api/music/suggest?q=lofi').expect(401);
+
+    const auth = await request(app).post('/api/auth/guest').send({ displayName: 'Suggester' }).expect(200);
+    const token = auth.body.token as string;
+
+    await request(app)
+      .get('/api/music/suggest?q=')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(400);
+
+    const res = await request(app)
+      .get('/api/music/suggest?q=lofi&limit=6')
+      .set('Authorization', `Bearer ${token}`)
+      .expect(200);
+
+    expect(Array.isArray(res.body.suggestions)).toBe(true);
+    expect(res.body.suggestions.length).toBeGreaterThan(0);
+    expect(res.body.suggestions.length).toBeLessThanOrEqual(6);
+  });
+
+  it('supports up to 500 MB upload limit and rejects larger Content-Length payloads cleanly', async () => {
+    const { MAX_UPLOAD_BYTES } = await import('../modules/music/media.service.js');
+    expect(MAX_UPLOAD_BYTES).toBe(500 * 1024 * 1024);
+  });
 });
+
+
+

@@ -2,28 +2,38 @@ import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
-import { prisma } from './db/prisma.js';
+import { connectDatabase, disconnectDatabase } from './db/prisma.js';
 import { closeRedisClients, getRedisClients } from './db/redis.js';
 import { musicService } from './modules/music/music.service.js';
-import { RedisPlaybackStateStore } from './modules/sync/playbackState.store.js';
+import {
+  InMemoryPlaybackStateStore,
+  RedisPlaybackStateStore,
+} from './modules/sync/playbackState.store.js';
 import { syncService } from './modules/sync/sync.service.js';
 import { trackTimerService } from './modules/sync/trackTimer.service.js';
 import { createSocketServer } from './socket/socketServer.js';
 
 async function bootstrap(): Promise<void> {
-  await prisma.$connect();
-  logger.info('Connected to PostgreSQL');
+  await connectDatabase();
 
   const redis = await getRedisClients();
-  musicService.setRedis(redis.cmd);
-  syncService.setStore(new RedisPlaybackStateStore(redis.cmd));
+  if (redis) {
+    musicService.setRedis(redis.cmd);
+    syncService.setStore(new RedisPlaybackStateStore(redis.cmd));
+  } else {
+    syncService.setStore(new InMemoryPlaybackStateStore());
+  }
 
-  const app = createApp(redis.cmd);
+  const app = createApp(redis?.cmd);
   const httpServer = createServer(app);
-  const io = createSocketServer(httpServer, { pub: redis.pub, sub: redis.sub });
+  httpServer.requestTimeout = 15 * 60 * 1000;
+  const io = createSocketServer(
+    httpServer,
+    redis ? { pub: redis.pub, sub: redis.sub } : undefined,
+  );
 
-  httpServer.listen(env.PORT, () => {
-    logger.info({ port: env.PORT, env: env.NODE_ENV }, 'Listen Together server listening');
+  httpServer.listen(env.PORT, '0.0.0.0', () => {
+    logger.info({ port: env.PORT, host: '0.0.0.0', env: env.NODE_ENV }, 'Listen Together server listening');
   });
 
   const shutdown = async (signal: string) => {
@@ -32,7 +42,7 @@ async function bootstrap(): Promise<void> {
     io.close();
     httpServer.close(async () => {
       await closeRedisClients();
-      await prisma.$disconnect();
+      await disconnectDatabase();
       process.exit(0);
     });
 

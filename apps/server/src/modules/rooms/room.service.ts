@@ -5,6 +5,7 @@ import type {
   QueueMode,
 } from '@listen-together/shared';
 import { env } from '../../config/env.js';
+import { prisma } from '../../db/prisma.js';
 import { AppError } from '../../utils/errors.js';
 import { normalizeInviteCode, roomRepository } from './room.repository.js';
 
@@ -14,6 +15,27 @@ export class RoomService {
     return `${base}/join/${inviteCode}`;
   }
 
+  private async assertUniqueRoomDisplayName(roomId: string, userId: string): Promise<void> {
+    const [joiningUser, participants] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId } }),
+      roomRepository.listParticipants(roomId),
+    ]);
+
+    if (!joiningUser) return;
+    const normalized = joiningUser.displayName.trim().toLowerCase();
+    const conflict = participants.find(
+      (p) => p.userId !== userId && p.displayName.trim().toLowerCase() === normalized,
+    );
+
+    if (conflict) {
+      throw new AppError(
+        409,
+        'NAME_TAKEN',
+        `The name "${joiningUser.displayName}" is already taken in this room. Please choose a unique name.`,
+      );
+    }
+  }
+
   async createRoom(
     ownerId: string,
     input: {
@@ -21,24 +43,41 @@ export class RoomService {
       privacy: RoomPrivacy;
       queueMode: QueueMode;
       voteSkipThreshold: number;
+      maxParticipants?: number;
       allowParticipantControl: boolean;
       allowParticipantQueue: boolean;
     },
   ): Promise<{ room: RoomDTO; inviteLink: string }> {
+    const isHostOnly = input.queueMode === 'HOST_ONLY';
     const room = await roomRepository.createRoom({
       name: input.name,
       ownerId,
       privacy: input.privacy,
       queueMode: input.queueMode,
       voteSkipThreshold: input.voteSkipThreshold,
-      allowParticipantControl: input.allowParticipantControl,
-      allowParticipantQueue: input.allowParticipantQueue,
+      maxParticipants: input.maxParticipants ?? 10,
+      allowParticipantControl: isHostOnly ? false : input.allowParticipantControl,
+      allowParticipantQueue: isHostOnly ? false : input.allowParticipantQueue,
     });
 
     return {
       room,
       inviteLink: this.buildInviteLink(room.inviteCode),
     };
+  }
+
+  private async assertRoomCapacity(room: RoomDTO, userId: string): Promise<void> {
+    const existing = await roomRepository.getParticipant(room.id, userId);
+    if (existing) return;
+
+    const participants = await roomRepository.listParticipants(room.id);
+    if (participants.length >= room.maxParticipants) {
+      throw new AppError(
+        409,
+        'ROOM_FULL',
+        `This room is full (${participants.length}/${room.maxParticipants} people). Ask the host to increase the room capacity.`,
+      );
+    }
   }
 
   async joinRoomByCode(
@@ -52,6 +91,9 @@ export class RoomService {
     if (room.isClosed) {
       throw new AppError(410, 'ROOM_CLOSED', 'This listening room has been closed by the host');
     }
+
+    await this.assertRoomCapacity(room, userId);
+    await this.assertUniqueRoomDisplayName(room.id, userId);
 
     const role = room.ownerId === userId ? 'HOST' : 'PARTICIPANT';
     const participant = await roomRepository.upsertParticipant(room.id, userId, role, false);
@@ -83,6 +125,11 @@ export class RoomService {
         );
       }
     }
+
+    if (!existing) {
+      await this.assertRoomCapacity(room, userId);
+    }
+    await this.assertUniqueRoomDisplayName(roomId, userId);
 
     const role = room.ownerId === userId ? 'HOST' : (existing?.role ?? 'PARTICIPANT');
     const participant = await roomRepository.upsertParticipant(
@@ -123,6 +170,7 @@ export class RoomService {
       privacy: RoomPrivacy;
       queueMode: QueueMode;
       voteSkipThreshold: number;
+      maxParticipants: number;
       allowParticipantControl: boolean;
       allowParticipantQueue: boolean;
     }>,
@@ -132,7 +180,27 @@ export class RoomService {
       throw new AppError(403, 'FORBIDDEN', 'Only the room host can update room settings');
     }
 
-    return roomRepository.updateSettings(roomId, settings);
+    if (settings.maxParticipants !== undefined) {
+      const participants = await roomRepository.listParticipants(roomId);
+      if (settings.maxParticipants < participants.length) {
+        throw new AppError(
+          400,
+          'INVALID_INPUT',
+          `Cannot set room limit to ${settings.maxParticipants} while ${participants.length} listeners are already in the room.`,
+        );
+      }
+    }
+
+    const nextSettings =
+      settings.queueMode === 'HOST_ONLY'
+        ? {
+            ...settings,
+            allowParticipantControl: false,
+            allowParticipantQueue: false,
+          }
+        : settings;
+
+    return roomRepository.updateSettings(roomId, nextSettings);
   }
 
   async leaveRoom(

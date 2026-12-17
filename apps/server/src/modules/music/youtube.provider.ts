@@ -97,6 +97,17 @@ interface YouTubeOEmbedResponse {
   thumbnail_url?: string;
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_match, dec: string) => String.fromCharCode(Number(dec)));
+}
+
 export class YouTubeMusicProvider implements MusicProvider {
   public readonly providerType = 'YOUTUBE' as const;
 
@@ -109,25 +120,28 @@ export class YouTubeMusicProvider implements MusicProvider {
     return this.apiKey.trim().length > 0;
   }
 
-  async search(query: string, limit = 12): Promise<MusicSearchResult[]> {
-    if (!this.isConfigured()) {
-      throw new AppError(
-        503,
-        'MUSIC_PROVIDER_NOT_CONFIGURED',
-        'YouTube Data API key is not configured. Set YOUTUBE_API_KEY in .env or paste a direct YouTube video URL.',
-      );
-    }
-
+  private async runSearchQuery(
+    query: string,
+    limit: number,
+    musicCategoryOnly: boolean,
+  ): Promise<string[]> {
     const searchParams = new URLSearchParams({
       part: 'snippet',
       type: 'video',
       videoEmbeddable: 'true',
-      videoSyndicated: 'true',
       maxResults: String(Math.min(Math.max(limit, 1), 20)),
       q: query,
-      regionCode: this.regionCode,
       key: this.apiKey,
     });
+
+    if (musicCategoryOnly) {
+      searchParams.set('videoCategoryId', '10');
+    }
+
+    const region = this.regionCode.trim().toUpperCase();
+    if (region.length === 2) {
+      searchParams.set('regionCode', region);
+    }
 
     const searchRes = await fetch(`${YOUTUBE_API_BASE}/search?${searchParams.toString()}`);
     const searchJson = (await searchRes.json()) as YouTubeSearchResponse;
@@ -152,9 +166,26 @@ export class YouTubeMusicProvider implements MusicProvider {
       throw new AppError(502, 'MUSIC_PROVIDER_ERROR', msg);
     }
 
-    const videoIds = (searchJson.items ?? [])
+    return (searchJson.items ?? [])
       .map((item) => item.id?.videoId)
       .filter((id): id is string => Boolean(id));
+  }
+
+  async search(query: string, limit = 12): Promise<MusicSearchResult[]> {
+    if (!this.isConfigured()) {
+      throw new AppError(
+        503,
+        'MUSIC_PROVIDER_NOT_CONFIGURED',
+        'YouTube Data API key is not configured. Set YOUTUBE_API_KEY in .env or paste a direct YouTube video URL.',
+      );
+    }
+
+    // Prioritize Music category (10) so partial song queries match tracks rather than news/speeches,
+    // and fall back to general embeddable video search if Music category yields nothing.
+    let videoIds = await this.runSearchQuery(query, limit, true);
+    if (videoIds.length === 0) {
+      videoIds = await this.runSearchQuery(query, limit, false);
+    }
 
     if (videoIds.length === 0) return [];
 
@@ -198,6 +229,7 @@ export class YouTubeMusicProvider implements MusicProvider {
       );
     }
 
+    const region = this.regionCode.trim().toUpperCase();
     const results: MusicSearchResult[] = [];
     for (const item of json.items ?? []) {
       const id = item.id;
@@ -210,8 +242,9 @@ export class YouTubeMusicProvider implements MusicProvider {
       const blockedRegions = item.contentDetails?.regionRestriction?.blocked;
       const allowedRegions = item.contentDetails?.regionRestriction?.allowed;
       const isRegionBlocked =
-        (blockedRegions && blockedRegions.includes(this.regionCode)) ||
-        (allowedRegions && !allowedRegions.includes(this.regionCode));
+        region.length === 2 &&
+        ((blockedRegions && blockedRegions.includes(region)) ||
+          (allowedRegions && !allowedRegions.includes(region)));
 
       if (!isPublic || isRegionBlocked) continue;
 
@@ -224,8 +257,8 @@ export class YouTubeMusicProvider implements MusicProvider {
       results.push({
         provider: 'YOUTUBE',
         providerTrackId: id,
-        title: item.snippet?.title ?? 'Untitled Track',
-        artist: item.snippet?.channelTitle ?? 'Unknown Artist',
+        title: decodeHtmlEntities(item.snippet?.title ?? 'Untitled Track'),
+        artist: decodeHtmlEntities(item.snippet?.channelTitle ?? 'Unknown Artist'),
         artworkUrl: thumb,
         durationMs: parseIso8601DurationMs(item.contentDetails?.duration),
         isEmbeddable,

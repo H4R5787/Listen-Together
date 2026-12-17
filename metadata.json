@@ -1,0 +1,5 @@
+{
+  "name": "Listen Together",
+  "description": "Real-time synchronized music listening rooms with shared queue, NTP clock sync, and live chat.",
+  "requestFramePermissions": []
+}

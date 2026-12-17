@@ -90,12 +90,94 @@ describe('PlaybackControls', () => {
         onPause={vi.fn()}
         onSeek={vi.fn()}
         onSkip={vi.fn()}
+        onPrevious={vi.fn()}
         onVoteSkip={vi.fn()}
       />,
     );
 
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: /Skip track/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Rewind 10 seconds/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Fast forward 10 seconds/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Skip track/i })).toBeDisabled();
     expect(screen.getByText(/Host-only playback controls enabled/i)).toBeInTheDocument();
+  });
+
+  it('hides vote skip and locks all controls for listeners in HOST_ONLY mode while keeping buttons visible', () => {
+    render(
+      <PlaybackControls
+        playback={{ ...samplePlayback, isPlaying: true }}
+        voteSkip={sampleVoteSkip}
+        currentUserId="user-2"
+        canControl={false}
+        canSkip={false}
+        canVoteSkip={false}
+        isHostOnlyMode={true}
+        isVoteSkipMode={false}
+        getEstimatedServerNow={() => 1_000_000}
+        playerAdapter={null}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onSeek={vi.fn()}
+        onSkip={vi.fn()}
+        onPrevious={vi.fn()}
+        onVoteSkip={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Replay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Rewind 10 seconds/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Fast forward 10 seconds/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Skip track/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Vote Skip/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Host-only mode is active/i)).toBeInTheDocument();
+  });
+
+  it('falls back to playerAdapter duration when track durationMs is missing or zero', () => {
+    const adapterStub = {
+      loadTrack: vi.fn(),
+      play: vi.fn(),
+      pause: vi.fn(),
+      seekTo: vi.fn(),
+      getCurrentTimeSeconds: () => 0,
+      getDurationSeconds: () => 180,
+      getPlaybackRate: () => 1,
+      setPlaybackRate: vi.fn(),
+      setVolume: vi.fn(),
+      mute: vi.fn(),
+      unMute: vi.fn(),
+      getStatus: () => 'PLAYING' as const,
+      supportsFinePlaybackRate: false,
+      destroy: vi.fn(),
+    };
+
+    render(
+      <PlaybackControls
+        playback={{
+          ...samplePlayback,
+          isPlaying: true,
+          durationMs: null,
+          currentTrack: { ...samplePlayback.currentTrack!, durationMs: 0 },
+        }}
+        voteSkip={sampleVoteSkip}
+        currentUserId="user-2"
+        canControl={true}
+        canSkip={true}
+        isVoteSkipMode={false}
+        getEstimatedServerNow={() => 1_000_000}
+        playerAdapter={adapterStub}
+        onPlay={vi.fn()}
+        onPause={vi.fn()}
+        onSeek={vi.fn()}
+        onSkip={vi.fn()}
+        onVoteSkip={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('slider', { name: /Seek playback position/i })).not.toBeDisabled();
+    expect(screen.getByText('3:00')).toBeInTheDocument();
   });
 });

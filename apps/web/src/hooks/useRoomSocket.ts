@@ -1,9 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MusicSearchResult, SocketAck } from '@listen-together/shared';
+import type { GiphyStickerDTO, MusicSearchResult, SocketAck } from '@listen-together/shared';
 import { disconnectSocket, getOrCreateSocket, type AppSocket } from '../lib/socket';
 import { useAuthStore } from '../stores/authStore';
 import { useRoomStore } from '../stores/roomStore';
 import { useClockSync } from './useClockSync';
+
+const EMOJI_SEGMENT_REGEX = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu;
+
+function extractChatEmojis(message: string): string[] {
+  if (message.startsWith('🎵 Song suggestion:') || message.startsWith('[sticker:')) {
+    return [];
+  }
+  const matches = message.match(EMOJI_SEGMENT_REGEX);
+  if (!matches || matches.length === 0) {
+    return [];
+  }
+  const withoutEmojis = message.replace(EMOJI_SEGMENT_REGEX, '').trim();
+  const limit = withoutEmojis.length === 0 ? 5 : 1;
+  return matches.slice(0, limit);
+}
 
 export function useRoomSocket(roomId: string | undefined) {
   const token = useAuthStore((s) => s.token);
@@ -105,7 +120,7 @@ export function useRoomSocket(roomId: string | undefined) {
     });
 
     sock.on('queue:updated', (payload) => {
-      setQueue(payload.queue);
+      setQueue(payload.queue, payload.playedTracks);
     });
 
     sock.on('queue:voteUpdated', (payload) => {
@@ -113,7 +128,21 @@ export function useRoomSocket(roomId: string | undefined) {
     });
 
     sock.on('chat:message', (msg) => {
+      const alreadyExists = useRoomStore.getState().messages.some((m) => m.id === msg.id);
       appendMessage(msg);
+      if (!alreadyExists) {
+        const emojis = extractChatEmojis(msg.message);
+        emojis.forEach((emoji, idx) => {
+          addReaction({
+            id: `chat-emoji-${msg.id}-${idx}`,
+            roomId: msg.roomId,
+            senderId: msg.senderId,
+            senderName: msg.senderName,
+            emoji,
+            createdAt: msg.createdAt,
+          });
+        });
+      }
     });
 
     sock.on('chat:reaction', (reaction) => {
@@ -207,6 +236,32 @@ export function useRoomSocket(roomId: string | undefined) {
     socket.emit('playback:skip', { roomId, expectedStateVersion: version }, handleAck);
   }, [socket, roomId, handleAck]);
 
+  const previous = useCallback(() => {
+    if (!socket || !roomId) return;
+    const version = useRoomStore.getState().playback?.stateVersion;
+    socket.emit('playback:previous', { roomId, expectedStateVersion: version }, handleAck);
+  }, [socket, roomId, handleAck]);
+
+  const replay = useCallback(() => {
+    if (!socket || !roomId) return;
+    const current = useRoomStore.getState().playback;
+    const version = current?.stateVersion;
+    socket.emit(
+      'playback:seek',
+      { roomId, positionMs: 0, expectedStateVersion: version },
+      (res) => {
+        handleAck(res);
+        if (res?.ok && !res.data.isPlaying) {
+          socket.emit(
+            'playback:play',
+            { roomId, expectedStateVersion: res.data.stateVersion },
+            handleAck,
+          );
+        }
+      },
+    );
+  }, [socket, roomId, handleAck]);
+
   const notifyTrackEnded = useCallback(
     (trackId: string, stateVersion: number) => {
       if (!socket || !roomId) return;
@@ -224,10 +279,14 @@ export function useRoomSocket(roomId: string | undefined) {
         }
         socket.emit('queue:add', { roomId, track }, (res) => {
           handleAck(res);
+          if (res?.ok && res.data) {
+            setQueue(res.data.queue, res.data.playedTracks);
+            applyPlaybackState(res.data.playback);
+          }
           resolve(Boolean(res?.ok));
         });
       }),
-    [socket, roomId, handleAck],
+    [socket, roomId, handleAck, setQueue, applyPlaybackState],
   );
 
   const removeQueueItem = useCallback(
@@ -266,6 +325,21 @@ export function useRoomSocket(roomId: string | undefined) {
     [socket, roomId, handleAck],
   );
 
+  const sendSticker = useCallback(
+    (sticker: GiphyStickerDTO) =>
+      new Promise<boolean>((resolve) => {
+        if (!socket || !roomId) {
+          resolve(false);
+          return;
+        }
+        socket.emit('chat:sendSticker', { roomId, sticker }, (res) => {
+          handleAck(res);
+          resolve(Boolean(res?.ok));
+        });
+      }),
+    [socket, roomId, handleAck],
+  );
+
   const sendReaction = useCallback(
     (emoji: string) => {
       if (!socket || !roomId) return;
@@ -293,12 +367,15 @@ export function useRoomSocket(roomId: string | undefined) {
     pause,
     seek,
     skip,
+    previous,
+    replay,
     notifyTrackEnded,
     addTrack,
     removeQueueItem,
     reorderQueueItem,
     voteSkip,
     sendChat,
+    sendSticker,
     sendReaction,
     requestSync,
     leaveRoomSocket,

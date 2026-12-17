@@ -1,23 +1,30 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   canControlPlayback,
   canSkipDirectly,
+  canVoteSkip,
+  isHostOnlyMode,
+  type MusicSearchResult,
   type ParticipantRole,
 } from '@listen-together/shared';
 import {
   AlertTriangle,
+  Film,
   Headphones,
   ListMusic,
   LogOut,
   MessageSquare,
+  Music,
   Radio,
   Settings,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/common/ConfirmDialog';
 import { ChatPanel } from '../components/room/ChatPanel';
+import { FloatingReactionsOverlay } from '../components/room/FloatingReactionsOverlay';
 import { InviteModal } from '../components/room/InviteModal';
 import { ParticipantsPanel } from '../components/room/ParticipantsPanel';
 import { PlaybackControls } from '../components/room/PlaybackControls';
@@ -29,23 +36,31 @@ import { useRoomSocket } from '../hooks/useRoomSocket';
 import { api, ApiError } from '../lib/api';
 import type { PlayerAdapter } from '../services/playerAdapter';
 import { useAuthStore } from '../stores/authStore';
+import { useFirebaseAuthStore } from '../stores/firebaseAuthStore';
 import { useRoomStore } from '../stores/roomStore';
 
 type MobileTab = 'player' | 'queue' | 'social';
 
 export function ListeningRoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
+  const location = useLocation();
   const navigate = useNavigate();
 
   const user = useAuthStore((s) => s.user);
   const token = useAuthStore((s) => s.token);
   const setSession = useAuthStore((s) => s.setSession);
+  const firebaseUser = useFirebaseAuthStore((s) => s.firebaseUser);
+  const isRegisteredAccount = Boolean(firebaseUser) || Boolean(user && !user.isGuest);
+  const initialTracksRef = useRef<MusicSearchResult[] | null>(
+    (location.state as { initialTracks?: MusicSearchResult[] } | null)?.initialTracks ?? null,
+  );
 
   const {
     room,
     participants,
     playback,
     queue,
+    playedTracks,
     voteSkip,
     messages,
     connectionStatus,
@@ -101,6 +116,9 @@ export function ListeningRoomPage() {
         if (err instanceof ApiError && err.code === 'INVALID_INVITE_CODE') {
           setNeedsInviteCode(true);
           setNeedsOnboarding(false);
+        } else if (err instanceof ApiError && err.code === 'NAME_TAKEN') {
+          setNeedsOnboarding(true);
+          setGateError(err.message);
         } else if (err instanceof ApiError && err.status === 401) {
           setNeedsOnboarding(true);
         } else {
@@ -130,23 +148,39 @@ export function ListeningRoomPage() {
     pause,
     seek,
     skip,
+    previous,
+    replay,
     notifyTrackEnded,
     addTrack,
     removeQueueItem,
     reorderQueueItem,
     voteSkip: emitVoteSkip,
     sendChat,
+    sendSticker,
     sendReaction,
     requestSync,
     leaveRoomSocket,
   } = useRoomSocket(socketReady ? roomId : undefined);
+
+  useEffect(() => {
+    if (!socketReady || connectionStatus !== 'connected' || !initialTracksRef.current?.length) {
+      return;
+    }
+    const tracksToQueue = initialTracksRef.current;
+    initialTracksRef.current = null;
+    void (async () => {
+      for (const track of tracksToQueue) {
+        await addTrack(track);
+      }
+    })();
+  }, [socketReady, connectionStatus, addTrack]);
 
   async function handleGateSubmit(e: FormEvent) {
     e.preventDefault();
     if (!roomId) return;
 
     const trimmedName = guestName.trim();
-    if (needsOnboarding && !trimmedName) {
+    if ((!user || needsOnboarding) && !trimmedName) {
       setGateError('Please enter your display name.');
       return;
     }
@@ -154,8 +188,13 @@ export function ListeningRoomPage() {
     setJoiningGate(true);
     setGateError(null);
     try {
-      if (!user || !token || (trimmedName && user.displayName !== trimmedName)) {
+      if (!user || !token) {
         const res = await api.createGuestSession(trimmedName || 'Listener');
+        setSession(res.user, res.token);
+      } else if (trimmedName && user.displayName !== trimmedName) {
+        const res = user.isGuest
+          ? await api.createGuestSession(trimmedName)
+          : await api.updateProfileDisplayName(trimmedName);
         setSession(res.user, res.token);
       }
 
@@ -165,6 +204,8 @@ export function ListeningRoomPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'INVALID_INVITE_CODE') {
         setNeedsInviteCode(true);
+      } else if (err instanceof ApiError && err.code === 'NAME_TAKEN') {
+        setNeedsOnboarding(true);
       }
       setGateError(err instanceof Error ? err.message : 'Could not join room');
     } finally {
@@ -179,6 +220,22 @@ export function ListeningRoomPage() {
     }
     setLeaveConfirmOpen(false);
     navigate('/');
+  }
+
+  async function handleSuggestTrack(track: MusicSearchResult): Promise<boolean> {
+    const label = `${track.title} — ${track.artist}`;
+    const url = `https://youtu.be/${track.providerTrackId}`;
+    return sendChat(`🎵 Song suggestion: ${label} (${url})`);
+  }
+
+  async function handleQueueSuggestedUrl(url: string): Promise<boolean> {
+    try {
+      const resolved = await api.resolveMusicUrl(url);
+      return await addTrack(resolved.track);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Could not queue suggested track');
+      return false;
+    }
   }
 
   // Gate screen: guest name / private room invite code / closed room
@@ -304,11 +361,14 @@ export function ListeningRoomPage() {
       ? 'HOST'
       : 'PARTICIPANT';
   const isHost = role === 'HOST';
+  const hostOnly = isHostOnlyMode(room);
   const canControl = canControlPlayback(role, room);
   const canSkip = canSkipDirectly(role, room);
+  const voteSkipAllowed = canVoteSkip(role, room);
 
   return (
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col pb-16 lg:pb-0">
+      <FloatingReactionsOverlay />
       {/* Top Room Bar */}
       <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-obsidian-950/85 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
@@ -324,7 +384,22 @@ export function ListeningRoomPage() {
                 <span className="hidden sm:inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
                   {room.privacy === 'PRIVATE' ? 'Private' : 'Unlisted'}
                 </span>
+                {hostOnly && (
+                  <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
+                    Host Only
+                  </span>
+                )}
               </div>
+              {participants.length > 0 && (
+                <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 truncate max-w-[240px] sm:max-w-[460px]">
+                  <Users className="h-3 w-3 text-emerald-400 shrink-0" />
+                  <span className="truncate">
+                    {participants
+                      .map((p) => (p.role === 'HOST' ? `${p.displayName} (Host)` : p.displayName))
+                      .join(', ')}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -398,6 +473,9 @@ export function ListeningRoomPage() {
             onTrackEnded={notifyTrackEnded}
             onSkipUnavailable={skip}
             canSkip={canSkip}
+            canControl={canControl}
+            onPlay={play}
+            onPause={pause}
             onPlayerRef={handlePlayerRef}
           />
           <PlaybackControls
@@ -406,6 +484,8 @@ export function ListeningRoomPage() {
             currentUserId={user.id}
             canControl={canControl}
             canSkip={canSkip}
+            canVoteSkip={voteSkipAllowed}
+            isHostOnlyMode={hostOnly}
             isVoteSkipMode={room.queueMode === 'VOTE_SKIP'}
             getEstimatedServerNow={getEstimatedServerNow}
             playerAdapter={playerAdapter}
@@ -413,22 +493,174 @@ export function ListeningRoomPage() {
             onPause={pause}
             onSeek={seek}
             onSkip={skip}
+            onPrevious={previous}
+            onReplay={replay}
             onVoteSkip={emitVoteSkip}
           />
+
+          {(playedTracks.length > 0 || playback?.currentTrack || queue.length > 0) && (
+            <div className="glass-surface rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Songs in Room
+                </span>
+                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] font-mono text-zinc-300">
+                  {playedTracks.length + (playback?.currentTrack ? 1 : 0) + queue.length}
+                </span>
+              </div>
+
+              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+                {playedTracks.map((item) => {
+                  const ext =
+                    item.track.provider === 'UPLOAD'
+                      ? (item.track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
+                      : null;
+                  const isVid = ext === 'MP4' || ext === 'WEBM';
+                  return (
+                    <div
+                      key={`left-played-${item.id}`}
+                      className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-white/[0.015] p-2 opacity-75"
+                    >
+                      {item.track.artworkUrl ? (
+                        <img
+                          src={item.track.artworkUrl}
+                          alt={item.track.title}
+                          className="h-9 w-9 rounded-lg object-cover shrink-0"
+                        />
+                      ) : ext ? (
+                        <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
+                          {isVid ? <Film className="h-4 w-4" /> : <Music className="h-4 w-4" />}
+                        </div>
+                      ) : (
+                        <div className="h-9 w-9 rounded-lg bg-white/[0.06] shrink-0" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-medium text-zinc-200">
+                            {item.track.title}
+                          </span>
+                          {ext && (
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                              {ext}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-400">
+                          {item.track.artist} · Played
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {playback?.currentTrack && (() => {
+                  const track = playback.currentTrack;
+                  const ext =
+                    track.provider === 'UPLOAD'
+                      ? (track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
+                      : null;
+                  const isVid = ext === 'MP4' || ext === 'WEBM';
+                  return (
+                    <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2">
+                      {track.artworkUrl ? (
+                        <img
+                          src={track.artworkUrl}
+                          alt={track.title}
+                          className="h-9 w-9 rounded-lg object-cover shrink-0"
+                        />
+                      ) : ext ? (
+                        <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
+                          {isVid ? <Film className="h-4 w-4" /> : <Music className="h-4 w-4" />}
+                        </div>
+                      ) : (
+                        <div className="h-9 w-9 rounded-lg bg-white/[0.06] shrink-0" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-semibold text-white">
+                            {track.title}
+                          </span>
+                          {ext && (
+                            <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                              {ext}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] text-emerald-300">
+                          {track.artist} · {playback.isPlaying ? 'Now Playing' : 'Paused'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {queue.map((item, idx) => {
+                  const ext =
+                    item.track.provider === 'UPLOAD'
+                      ? (item.track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
+                      : null;
+                  const isVid = ext === 'MP4' || ext === 'WEBM';
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2"
+                    >
+                      <span className="w-5 text-center font-mono text-[11px] text-zinc-500 shrink-0">
+                        {idx + 1}
+                      </span>
+                      {item.track.artworkUrl ? (
+                        <img
+                          src={item.track.artworkUrl}
+                          alt={item.track.title}
+                          className="h-9 w-9 rounded-lg object-cover shrink-0"
+                        />
+                      ) : ext ? (
+                        <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
+                          {isVid ? <Film className="h-4 w-4" /> : <Music className="h-4 w-4" />}
+                        </div>
+                      ) : (
+                        <div className="h-9 w-9 rounded-lg bg-white/[0.06] shrink-0" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="truncate text-xs font-medium text-white">
+                            {item.track.title}
+                          </span>
+                          {ext && (
+                            <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                              {ext}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-400">
+                          {item.track.artist} · Up Next
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Middle: Search & Queue */}
         <section
-          className={`lg:col-span-5 xl:col-span-4 min-h-[480px] lg:max-h-[calc(100vh-120px)] ${
-            mobileTab === 'queue' ? 'block' : 'hidden lg:block'
+          className={`lg:col-span-5 xl:col-span-4 min-h-[520px] lg:h-[calc(100vh-120px)] flex-col ${
+            mobileTab === 'queue' ? 'flex' : 'hidden lg:flex'
           }`}
         >
           <SearchAndQueuePanel
             room={room}
             role={role}
             currentUserId={user.id}
+            currentTrack={playback?.currentTrack}
+            isPlaying={playback?.isPlaying}
+            playedTracks={playedTracks}
             queue={queue}
+            canUseAccountPlaylists={isRegisteredAccount}
             onAddTrack={addTrack}
+            onSuggestTrack={handleSuggestTrack}
             onRemoveItem={removeQueueItem}
             onReorderItem={reorderQueueItem}
           />
@@ -440,12 +672,20 @@ export function ListeningRoomPage() {
             mobileTab === 'social' ? 'flex' : 'hidden lg:flex'
           }`}
         >
-          <ParticipantsPanel participants={participants} currentUserId={user.id} />
+          <ParticipantsPanel
+            participants={participants}
+            currentUserId={user.id}
+            maxParticipants={room.maxParticipants}
+          />
           <ChatPanel
             messages={messages}
             currentUserId={user.id}
+            isHost={isHost}
+            isHostOnlyMode={hostOnly}
             onSendMessage={sendChat}
+            onSendSticker={sendSticker}
             onSendReaction={sendReaction}
+            onQueueSuggestedUrl={handleQueueSuggestedUrl}
           />
         </section>
       </main>
@@ -480,7 +720,7 @@ export function ListeningRoomPage() {
           }`}
         >
           <MessageSquare className="h-4 w-4 mb-0.5" />
-          Chat & People
+          Chat & People ({participants.length})
         </button>
       </nav>
 
@@ -495,6 +735,7 @@ export function ListeningRoomPage() {
       <RoomSettingsModal
         open={settingsOpen}
         room={room}
+        participantCount={participants.length}
         isHost={isHost}
         onClose={() => setSettingsOpen(false)}
         onUpdated={(updated) => setRoom(updated)}

@@ -29,7 +29,10 @@ export function GuestProfileModal({ open, onClose }: GuestProfileModalProps) {
     setSaving(true);
     setError(null);
     try {
-      const res = await api.createGuestSession(trimmed);
+      const res =
+        user && !user.isGuest
+          ? await api.updateProfileDisplayName(trimmed)
+          : await api.createGuestSession(trimmed);
       setSession(res.user, res.token);
       onClose();
     } catch (err) {

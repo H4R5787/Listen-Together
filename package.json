@@ -9,7 +9,8 @@
     "apps/web"
   ],
   "scripts": {
-    "dev": "concurrently -n shared,server,web -c cyan,green,magenta \"npm run dev --workspace=@listen-together/shared\" \"npm run dev --workspace=@listen-together/server\" \"npm run dev --workspace=@listen-together/web\"",
+    "dev": "npm run build --workspace=@listen-together/shared && npm run build --workspace=@listen-together/web && npm run dev --workspace=@listen-together/server",
+    "start": "npm run start --workspace=@listen-together/server",
     "build": "npm run build --workspace=@listen-together/shared && npm run build --workspace=@listen-together/server && npm run build --workspace=@listen-together/web",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,css}\"",
@@ -35,5 +36,8 @@
   "engines": {
     "node": ">=20.0.0",
     "npm": ">=10.0.0"
+  },
+  "dependencies": {
+    "firebase": "^13.5.1"
   }
 }

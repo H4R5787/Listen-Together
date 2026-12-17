@@ -1,7 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Globe, Radio, ArrowRight } from 'lucide-react';
-import type { QueueMode, RoomPrivacy } from '@listen-together/shared';
+import { Lock, Globe, Radio, ArrowRight, Users } from 'lucide-react';
+import {
+  DEFAULT_ROOM_PARTICIPANTS,
+  MAX_ROOM_PARTICIPANTS,
+  MIN_ROOM_PARTICIPANTS,
+  ROOM_CAPACITY_PRESETS,
+  type QueueMode,
+  type RoomPrivacy,
+} from '@listen-together/shared';
 import { Navbar } from '../components/layout/Navbar';
 import { api } from '../lib/api';
 import { useAuthStore } from '../stores/authStore';
@@ -22,6 +29,12 @@ const QUEUE_MODES: Array<{ value: QueueMode; label: string; description: string 
     label: 'Vote to Skip',
     description: 'Participants vote to skip the current track once the threshold is reached.',
   },
+  {
+    value: 'HOST_ONLY',
+    label: 'Host Only',
+    description:
+      'Only the host can choose songs, play, pause, seek, or skip. Listeners can listen, chat, and suggest songs.',
+  },
 ];
 
 export function CreateRoomPage() {
@@ -30,10 +43,17 @@ export function CreateRoomPage() {
   const setSession = useAuthStore((s) => s.setSession);
 
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
+
+  useEffect(() => {
+    if (user?.displayName && !displayName) {
+      setDisplayName(user.displayName);
+    }
+  }, [user?.displayName, displayName]);
   const [roomName, setRoomName] = useState('');
   const [privacy, setPrivacy] = useState<RoomPrivacy>('PRIVATE');
   const [queueMode, setQueueMode] = useState<QueueMode>('FCFS');
   const [voteSkipThreshold, setVoteSkipThreshold] = useState(60);
+  const [maxParticipants, setMaxParticipants] = useState<number>(DEFAULT_ROOM_PARTICIPANTS);
   const [allowParticipantControl, setAllowParticipantControl] = useState(true);
   const [allowParticipantQueue, setAllowParticipantQueue] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -56,18 +76,29 @@ export function CreateRoomPage() {
     setSubmitting(true);
     setError(null);
     try {
-      if (!user || user.displayName !== trimmedUser) {
+      if (!user) {
         const authRes = await api.createGuestSession(trimmedUser);
+        setSession(authRes.user, authRes.token);
+      } else if (user.displayName !== trimmedUser) {
+        const authRes = user.isGuest
+          ? await api.createGuestSession(trimmedUser)
+          : await api.updateProfileDisplayName(trimmedUser);
         setSession(authRes.user, authRes.token);
       }
 
+      const normalizedCapacity = Math.min(
+        MAX_ROOM_PARTICIPANTS,
+        Math.max(MIN_ROOM_PARTICIPANTS, Number(maxParticipants) || DEFAULT_ROOM_PARTICIPANTS),
+      );
+      const isHostOnly = queueMode === 'HOST_ONLY';
       const { room } = await api.createRoom({
         name: trimmedRoom,
         privacy,
         queueMode,
         voteSkipThreshold,
-        allowParticipantControl,
-        allowParticipantQueue,
+        maxParticipants: normalizedCapacity,
+        allowParticipantControl: isHostOnly ? false : allowParticipantControl,
+        allowParticipantQueue: isHostOnly ? false : allowParticipantQueue,
       });
 
       navigate(`/room/${room.id}`);
@@ -173,6 +204,52 @@ export function CreateRoomPage() {
               </div>
             </div>
 
+            {/* Room Capacity */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <label
+                  htmlFor="create-max-participants"
+                  className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
+                >
+                  <Users className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>Max People in Room</span>
+                </label>
+                <span className="text-[11px] text-zinc-400">
+                  8 or 10+ recommended · changeable anytime
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {ROOM_CAPACITY_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setMaxParticipants(preset)}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                      maxParticipants === preset
+                        ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                        : 'border-white/[0.08] bg-white/[0.02] text-zinc-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    {preset} people
+                  </button>
+                ))}
+
+                <div className="flex items-center gap-2 ml-auto">
+                  <span className="text-xs text-zinc-400">Custom:</span>
+                  <input
+                    id="create-max-participants"
+                    type="number"
+                    min={MIN_ROOM_PARTICIPANTS}
+                    max={MAX_ROOM_PARTICIPANTS}
+                    value={maxParticipants}
+                    onChange={(e) => setMaxParticipants(Number(e.target.value))}
+                    className="w-20 rounded-xl bg-obsidian-900 border border-white/[0.1] px-3 py-2 text-center font-mono text-sm text-white focus:outline-none focus:border-emerald-400/60"
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* Queue Mode */}
             <div>
               <span className="block text-xs font-medium text-zinc-300 mb-2">Queue Mode</span>
@@ -197,6 +274,12 @@ export function CreateRoomPage() {
 
             {/* Permissions & Vote Threshold */}
             <div className="rounded-2xl border border-white/[0.07] bg-obsidian-900/60 p-4 space-y-3.5">
+              {queueMode === 'HOST_ONLY' && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  Host Only mode locks playback, skipping, and queue edits exclusively to the host. Listeners can chat and suggest songs.
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <div className="text-sm font-medium text-white">Shared playback controls</div>
@@ -206,9 +289,10 @@ export function CreateRoomPage() {
                 </div>
                 <input
                   type="checkbox"
-                  checked={allowParticipantControl}
+                  disabled={queueMode === 'HOST_ONLY'}
+                  checked={queueMode === 'HOST_ONLY' ? false : allowParticipantControl}
                   onChange={(e) => setAllowParticipantControl(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-emerald-500 disabled:opacity-50"
                 />
               </div>
 
@@ -221,9 +305,10 @@ export function CreateRoomPage() {
                 </div>
                 <input
                   type="checkbox"
-                  checked={allowParticipantQueue}
+                  disabled={queueMode === 'HOST_ONLY'}
+                  checked={queueMode === 'HOST_ONLY' ? false : allowParticipantQueue}
                   onChange={(e) => setAllowParticipantQueue(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 accent-emerald-500 disabled:opacity-50"
                 />
               </div>
 
@@ -237,9 +322,10 @@ export function CreateRoomPage() {
                   min={25}
                   max={100}
                   step={5}
+                  disabled={queueMode === 'HOST_ONLY'}
                   value={voteSkipThreshold}
                   onChange={(e) => setVoteSkipThreshold(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
+                  className="w-full accent-emerald-500 disabled:opacity-50"
                 />
               </div>
             </div>

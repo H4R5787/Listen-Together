@@ -6,6 +6,7 @@ import type { ClientToServerEvents, ServerToClientEvents } from '@listen-togethe
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { SESSION_COOKIE_NAME, verifyGuestToken } from '../middleware/auth.js';
+import { authService } from '../modules/auth/auth.service.js';
 import { syncService } from '../modules/sync/sync.service.js';
 import { trackTimerService } from '../modules/sync/trackTimer.service.js';
 import { registerChatHandlers } from './handlers/chat.handler.js';
@@ -36,7 +37,7 @@ export function createSocketServer(
     httpServer,
     {
       cors: {
-        origin: env.CORS_ORIGINS,
+        origin: process.env.CLIENT_ORIGIN ? env.CORS_ORIGINS : true,
         credentials: true,
       },
       pingInterval: 10_000,
@@ -54,7 +55,11 @@ export function createSocketServer(
   trackTimerService.setHandler(async (roomId, trackId, stateVersion) => {
     const { advanced, result } = await syncService.handleTrackEnded(roomId, trackId, stateVersion);
     if (advanced && result) {
-      io.to(roomId).emit('queue:updated', { roomId, queue: result.queue });
+      io.to(roomId).emit('queue:updated', {
+        roomId,
+        queue: result.queue,
+        playedTracks: result.playedTracks,
+      });
       io.to(roomId).emit('playback:trackChanged', {
         roomId,
         previousTrackId: result.previousTrackId,
@@ -86,7 +91,10 @@ export function createSocketServer(
     socket.data.user = user;
     socket.data.joinedRooms = new Set();
     socket.data.eventTimestamps = [];
-    next();
+    void authService
+      .ensureUserFromToken(user)
+      .catch(() => undefined)
+      .finally(() => next());
   });
 
   io.on('connection', (socket: TypedSocket) => {

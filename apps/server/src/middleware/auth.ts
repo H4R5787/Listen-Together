@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
+import { prisma } from '../db/prisma.js';
+import { authService } from '../modules/auth/auth.service.js';
 import { AppError } from '../utils/errors.js';
 
 export const SESSION_COOKIE_NAME = 'lt_session';
@@ -60,18 +62,27 @@ export function extractTokenFromRequest(req: Request): string | null {
   return null;
 }
 
-export function optionalAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
+export async function optionalAuth(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   const token = extractTokenFromRequest(req);
   if (token) {
     const payload = verifyGuestToken(token);
     if (payload) {
       req.user = payload;
+      await authService.ensureUserFromToken(payload).catch(() => undefined);
     }
   }
   next();
 }
 
-export function requireAuth(req: AuthenticatedRequest, _res: Response, next: NextFunction): void {
+export async function requireAuth(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
   const token = extractTokenFromRequest(req);
   if (!token) {
     next(new AppError(401, 'UNAUTHORIZED', 'Authentication session required'));
@@ -83,5 +94,42 @@ export function requireAuth(req: AuthenticatedRequest, _res: Response, next: Nex
     return;
   }
   req.user = payload;
+  await authService.ensureUserFromToken(payload).catch(() => undefined);
+  next();
+}
+
+export async function requireRegisteredAccount(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  if (!req.user) {
+    next(new AppError(401, 'UNAUTHORIZED', 'Authentication session required'));
+    return;
+  }
+
+  if (req.user.isGuest) {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Please sign in or create an account to store playlists. Guest listeners cannot save playlists.',
+      ),
+    );
+    return;
+  }
+
+  const dbUser = await prisma.user.findUnique({ where: { id: req.user.sub } });
+  if (!dbUser || dbUser.isGuest) {
+    next(
+      new AppError(
+        403,
+        'FORBIDDEN',
+        'Please sign in or create an account to store playlists. Guest listeners cannot save playlists.',
+      ),
+    );
+    return;
+  }
+
   next();
 }

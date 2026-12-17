@@ -1,0 +1,426 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Readable } from 'node:stream';
+import { UPLOAD_TRACK_ID_REGEX, type MusicSearchResult } from '@listen-together/shared';
+import { env } from '../../config/env.js';
+import { AppError } from '../../utils/errors.js';
+
+export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
+const STREAM_URL_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
+
+export type MediaExtension = 'mp3' | 'mp4' | 'm4a' | 'wav' | 'ogg' | 'webm';
+export type MediaKind = 'audio' | 'video';
+
+export interface UploadedMediaRecord {
+  fileId: string;
+  roomId: string;
+  uploadedById: string;
+  uploadedByName: string;
+  ext: MediaExtension;
+  mimeType: string;
+  kind: MediaKind;
+  title: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  createdAt: Date;
+}
+
+const EXTENSION_META: Record<MediaExtension, { mimeType: string; kind: MediaKind }> = {
+  mp3: { mimeType: 'audio/mpeg', kind: 'audio' },
+  mp4: { mimeType: 'video/mp4', kind: 'video' },
+  m4a: { mimeType: 'audio/mp4', kind: 'audio' },
+  wav: { mimeType: 'audio/wav', kind: 'audio' },
+  ogg: { mimeType: 'audio/ogg', kind: 'audio' },
+  webm: { mimeType: 'video/webm', kind: 'video' },
+};
+
+function matchesMp3Signature(buf: Buffer): boolean {
+  if (buf.length < 3) return false;
+  // ID3v2 header
+  if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    return true;
+  }
+  // Raw MPEG frame sync (11 set bits: 0xFF followed by >= 0xE0)
+  for (let i = 0; i < Math.min(buf.length - 1, 512); i += 1) {
+    if (buf[i] === 0xff && (buf[i + 1]! & 0xe0) === 0xe0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function matchesMp4Signature(buf: Buffer): boolean {
+  // ISO Base Media File Format: box size (4 bytes) + 'ftyp' at bytes 4..7
+  return buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp';
+}
+
+function matchesWavSignature(buf: Buffer): boolean {
+  return (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WAVE'
+  );
+}
+
+function matchesOggSignature(buf: Buffer): boolean {
+  return buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS';
+}
+
+function matchesWebmSignature(buf: Buffer): boolean {
+  return (
+    buf.length >= 4 &&
+    buf[0] === 0x1a &&
+    buf[1] === 0x45 &&
+    buf[2] === 0xdf &&
+    buf[3] === 0xa3
+  );
+}
+
+function detectExtension(rawFilename: string, contentTypeHeader: string, buf: Buffer): MediaExtension {
+  const lowerName = rawFilename.toLowerCase();
+  const mime = contentTypeHeader.split(';')[0]?.trim().toLowerCase() ?? '';
+
+  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(lowerName);
+  const claimedExt = extMatch?.[1]?.toLowerCase();
+
+  let candidate: MediaExtension | null = null;
+  if (claimedExt && claimedExt in EXTENSION_META) {
+    candidate = claimedExt as MediaExtension;
+  } else if (mime === 'audio/mpeg' || mime === 'audio/mp3') {
+    candidate = 'mp3';
+  } else if (mime === 'video/mp4') {
+    candidate = 'mp4';
+  } else if (mime === 'audio/mp4' || mime === 'audio/x-m4a') {
+    candidate = 'm4a';
+  } else if (mime === 'audio/wav' || mime === 'audio/x-wav') {
+    candidate = 'wav';
+  } else if (mime === 'audio/ogg' || mime === 'application/ogg') {
+    candidate = 'ogg';
+  } else if (mime === 'video/webm' || mime === 'audio/webm') {
+    candidate = 'webm';
+  }
+
+  if (!candidate) {
+    throw new AppError(
+      400,
+      'INVALID_INPUT',
+      'Unsupported file type. Please upload an MP3, MP4, M4A, WAV, OGG, or WebM file.',
+    );
+  }
+
+  const signatureOk =
+    (candidate === 'mp3' && matchesMp3Signature(buf)) ||
+    ((candidate === 'mp4' || candidate === 'm4a') && matchesMp4Signature(buf)) ||
+    (candidate === 'wav' && matchesWavSignature(buf)) ||
+    (candidate === 'ogg' && matchesOggSignature(buf)) ||
+    (candidate === 'webm' && matchesWebmSignature(buf));
+
+  if (!signatureOk) {
+    throw new AppError(
+      400,
+      'INVALID_INPUT',
+      `The uploaded file content does not match a valid ${candidate.toUpperCase()} media file.`,
+    );
+  }
+
+  return candidate;
+}
+
+function sanitizeTitleFromFilename(rawFilename: string, ext: MediaExtension): string {
+  const baseName = path.basename(rawFilename).replace(/\.[a-z0-9]{2,5}$/i, '');
+  const cleaned = baseName.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (cleaned.length > 0) {
+    return cleaned.slice(0, 180);
+  }
+  return `Uploaded ${ext.toUpperCase()}`;
+}
+
+export class MediaService {
+  private readonly registry = new Map<string, UploadedMediaRecord>();
+
+  private resolveSafePath(fileId: string): string {
+    if (!UPLOAD_TRACK_ID_REGEX.test(fileId)) {
+      throw new AppError(400, 'INVALID_INPUT', 'Invalid media file identifier');
+    }
+    const resolved = path.resolve(UPLOAD_DIR, fileId);
+    if (!resolved.startsWith(UPLOAD_DIR + path.sep)) {
+      throw new AppError(400, 'INVALID_INPUT', 'Invalid media file path');
+    }
+    return resolved;
+  }
+
+  private registerMediaRecord(params: {
+    fileId: string;
+    roomId: string;
+    uploadedById: string;
+    uploadedByName: string;
+    ext: MediaExtension;
+    originalFilename: string;
+    sizeBytes: number;
+    durationMs?: number | null;
+  }): { track: MusicSearchResult; record: UploadedMediaRecord } {
+    const meta = EXTENSION_META[params.ext];
+    const title = sanitizeTitleFromFilename(params.originalFilename, params.ext);
+    const safeDuration =
+      typeof params.durationMs === 'number' &&
+      Number.isFinite(params.durationMs) &&
+      params.durationMs >= 0 &&
+      params.durationMs <= 86_400_000
+        ? Math.round(params.durationMs)
+        : null;
+
+    const record: UploadedMediaRecord = {
+      fileId: params.fileId,
+      roomId: params.roomId,
+      uploadedById: params.uploadedById,
+      uploadedByName: params.uploadedByName,
+      ext: params.ext,
+      mimeType: meta.mimeType,
+      kind: meta.kind,
+      title,
+      sizeBytes: params.sizeBytes,
+      durationMs: safeDuration,
+      createdAt: new Date(),
+    };
+
+    this.registry.set(params.fileId, record);
+
+    const track: MusicSearchResult = {
+      provider: 'UPLOAD',
+      providerTrackId: params.fileId,
+      title,
+      artist: `Uploaded by ${params.uploadedByName} (${params.ext.toUpperCase()})`,
+      artworkUrl: null,
+      durationMs: safeDuration,
+      isEmbeddable: true,
+    };
+
+    return { track, record };
+  }
+
+  async saveUploadedMedia(params: {
+    roomId: string;
+    uploadedById: string;
+    uploadedByName: string;
+    originalFilename: string;
+    contentType: string;
+    buffer: Buffer;
+    durationMs?: number | null;
+  }): Promise<{ track: MusicSearchResult; record: UploadedMediaRecord }> {
+    if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0) {
+      throw new AppError(400, 'INVALID_INPUT', 'Uploaded file is empty');
+    }
+    if (params.buffer.length > MAX_UPLOAD_BYTES) {
+      throw new AppError(413, 'INVALID_INPUT', 'Uploaded file exceeds the 500 MB size limit');
+    }
+
+    const ext = detectExtension(params.originalFilename, params.contentType, params.buffer);
+    const fileId = `${randomUUID()}.${ext}`;
+    const safePath = this.resolveSafePath(fileId);
+
+    await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
+    await fs.promises.writeFile(safePath, params.buffer);
+
+    return this.registerMediaRecord({
+      fileId,
+      roomId: params.roomId,
+      uploadedById: params.uploadedById,
+      uploadedByName: params.uploadedByName,
+      ext,
+      originalFilename: params.originalFilename,
+      sizeBytes: params.buffer.length,
+      durationMs: params.durationMs,
+    });
+  }
+
+  async saveUploadedMediaStream(params: {
+    roomId: string;
+    uploadedById: string;
+    uploadedByName: string;
+    originalFilename: string;
+    contentType: string;
+    stream: Readable;
+    durationMs?: number | null;
+  }): Promise<{ track: MusicSearchResult; record: UploadedMediaRecord }> {
+    await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
+    const tempPath = path.resolve(UPLOAD_DIR, `.tmp-${randomUUID()}`);
+    if (!tempPath.startsWith(UPLOAD_DIR + path.sep)) {
+      throw new AppError(400, 'INVALID_INPUT', 'Invalid upload path');
+    }
+
+    const headerChunks: Buffer[] = [];
+    let headerBytes = 0;
+    let totalBytes = 0;
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const writeStream = fs.createWriteStream(tempPath);
+        let finished = false;
+
+        const fail = (err: Error) => {
+          if (finished) return;
+          finished = true;
+          params.stream.unpipe(writeStream);
+          writeStream.destroy();
+          reject(err);
+        };
+
+        params.stream.on('data', (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_UPLOAD_BYTES) {
+            fail(new AppError(413, 'INVALID_INPUT', 'Uploaded file exceeds the 500 MB size limit'));
+            return;
+          }
+          if (headerBytes < 512) {
+            const slice = buf.subarray(0, 512 - headerBytes);
+            headerChunks.push(slice);
+            headerBytes += slice.length;
+          }
+        });
+
+        params.stream.on('aborted', () => {
+          fail(new AppError(400, 'INVALID_INPUT', 'Upload stream was aborted'));
+        });
+        params.stream.on('error', (err) => fail(err));
+        writeStream.on('error', (err) => fail(err));
+        writeStream.on('finish', () => {
+          if (!finished) {
+            finished = true;
+            resolve();
+          }
+        });
+
+        params.stream.pipe(writeStream);
+      });
+
+      if (totalBytes === 0) {
+        throw new AppError(400, 'INVALID_INPUT', 'Uploaded file is empty');
+      }
+
+      const headerBuf = Buffer.concat(headerChunks);
+      const ext = detectExtension(params.originalFilename, params.contentType, headerBuf);
+      const fileId = `${randomUUID()}.${ext}`;
+      const safePath = this.resolveSafePath(fileId);
+
+      await fs.promises.rename(tempPath, safePath);
+
+      return this.registerMediaRecord({
+        fileId,
+        roomId: params.roomId,
+        uploadedById: params.uploadedById,
+        uploadedByName: params.uploadedByName,
+        ext,
+        originalFilename: params.originalFilename,
+        sizeBytes: totalBytes,
+        durationMs: params.durationMs,
+      });
+    } catch (err) {
+      await fs.promises.unlink(tempPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  assertMediaBelongsToRoom(roomId: string, fileId: string): UploadedMediaRecord {
+    const record = this.registry.get(fileId);
+    if (!record || record.roomId !== roomId) {
+      throw new AppError(404, 'NOT_FOUND', 'Uploaded media file not found for this room');
+    }
+    return record;
+  }
+
+  createSignedStreamUrl(roomId: string, fileId: string): {
+    streamUrl: string;
+    kind: MediaKind;
+    mimeType: string;
+  } {
+    const record = this.assertMediaBelongsToRoom(roomId, fileId);
+    const exp = Date.now() + STREAM_URL_TTL_MS;
+    const sig = this.computeSignature(roomId, fileId, exp);
+    return {
+      streamUrl: `/api/music/stream/${encodeURIComponent(roomId)}/${encodeURIComponent(fileId)}?exp=${exp}&sig=${sig}`,
+      kind: record.kind,
+      mimeType: record.mimeType,
+    };
+  }
+
+  verifyStreamSignature(roomId: string, fileId: string, expRaw: string, sigRaw: string): boolean {
+    const exp = Number(expRaw);
+    if (!Number.isFinite(exp) || Date.now() > exp) {
+      return false;
+    }
+    const expected = this.computeSignature(roomId, fileId, exp);
+    const a = Buffer.from(sigRaw, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  }
+
+  async getReadableMediaFile(
+    roomId: string,
+    fileId: string,
+  ): Promise<{ filePath: string; sizeBytes: number; record: UploadedMediaRecord }> {
+    const record = this.assertMediaBelongsToRoom(roomId, fileId);
+    const filePath = this.resolveSafePath(fileId);
+    try {
+      const stat = await fs.promises.stat(filePath);
+      return { filePath, sizeBytes: stat.size, record };
+    } catch {
+      throw new AppError(404, 'NOT_FOUND', 'Uploaded media file is no longer available');
+    }
+  }
+
+  async cleanupRoomMedia(roomId: string): Promise<void> {
+    const entries = Array.from(this.registry.values()).filter((r) => r.roomId === roomId);
+    await Promise.all(
+      entries.map(async (entry) => {
+        this.registry.delete(entry.fileId);
+        try {
+          const safePath = this.resolveSafePath(entry.fileId);
+          await fs.promises.unlink(safePath);
+        } catch {
+          // Ignore missing files on cleanup
+        }
+      }),
+    );
+  }
+
+  listMediaRecords(): UploadedMediaRecord[] {
+    return Array.from(this.registry.values());
+  }
+
+  getUsageStats(): {
+    totalFiles: number;
+    totalBytes: number;
+    audioFiles: number;
+    videoFiles: number;
+  } {
+    let totalBytes = 0;
+    let audioFiles = 0;
+    let videoFiles = 0;
+    for (const rec of this.registry.values()) {
+      totalBytes += rec.sizeBytes;
+      if (rec.kind === 'video') {
+        videoFiles += 1;
+      } else {
+        audioFiles += 1;
+      }
+    }
+    return {
+      totalFiles: this.registry.size,
+      totalBytes,
+      audioFiles,
+      videoFiles,
+    };
+  }
+
+  private computeSignature(roomId: string, fileId: string, exp: number): string {
+    return createHmac('sha256', env.SESSION_SECRET)
+      .update(`media:${roomId}:${fileId}:${exp}`)
+      .digest('hex');
+  }
+}
+
+export const mediaService = new MediaService();

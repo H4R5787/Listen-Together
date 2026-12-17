@@ -1,6 +1,7 @@
 import { Redis } from 'ioredis';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { probeUrlTcp } from '../utils/tcpProbe.js';
 
 export interface RedisClients {
   cmd: Redis;
@@ -11,30 +12,55 @@ export interface RedisClients {
 let clients: RedisClients | null = null;
 
 export function createRedisClient(name: string): Redis {
-  const client = new Redis(env.REDIS_URL, {
-    maxRetriesPerRequest: 3,
+  const client = new Redis(env.REDIS_URL ?? 'redis://localhost:6379', {
+    maxRetriesPerRequest: 1,
+    connectTimeout: 1500,
     enableReadyCheck: true,
     lazyConnect: true,
-    retryStrategy(times) {
-      return Math.min(times * 200, 3000);
+    retryStrategy() {
+      return null;
     },
   });
 
   client.on('error', (err) => {
-    logger.error({ err, redisClient: name }, 'Redis connection error');
+    // Only log runtime errors once connected; startup probe failures are handled gracefully in getRedisClients.
+    if (clients) {
+      logger.warn({ message: err.message, redisClient: name }, 'Redis connection notice');
+    }
   });
 
   return client;
 }
 
-export async function getRedisClients(): Promise<RedisClients> {
+export async function getRedisClients(): Promise<RedisClients | null> {
+  if (!env.REDIS_URL) {
+    return null;
+  }
+
   if (!clients) {
+    const reachable = await probeUrlTcp(env.REDIS_URL, 6379);
+    if (!reachable) {
+      logger.info('[AI Studio] Redis server not reachable — using in-memory state');
+      return null;
+    }
+
     const cmd = createRedisClient('cmd');
     const pub = createRedisClient('pub');
     const sub = createRedisClient('sub');
-    await Promise.all([cmd.connect(), pub.connect(), sub.connect()]);
-    clients = { cmd, pub, sub };
-    logger.info('Connected to Redis (cmd, pub, sub)');
+    try {
+      await Promise.all([cmd.connect(), pub.connect(), sub.connect()]);
+      clients = { cmd, pub, sub };
+      logger.info('Connected to Redis (cmd, pub, sub)');
+    } catch (err) {
+      logger.info(
+        { reason: err instanceof Error ? err.message : 'unavailable' },
+        '[AI Studio] Redis unavailable — using in-memory state',
+      );
+      cmd.disconnect();
+      pub.disconnect();
+      sub.disconnect();
+      return null;
+    }
   }
   return clients;
 }

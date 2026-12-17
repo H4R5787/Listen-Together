@@ -1,12 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import type {
-  ChatMessageDTO,
-  PlaybackStateDTO,
-  QueueItemDTO,
-  RoomDTO,
-  RoomParticipantDTO,
-  RoomPrivacy,
-  QueueMode,
+import {
+  parseStickerMessage,
+  type ChatMessageDTO,
+  type PlaybackStateDTO,
+  type QueueItemDTO,
+  type RoomDTO,
+  type RoomParticipantDTO,
+  type RoomPrivacy,
+  type QueueMode,
 } from '@listen-together/shared';
 import { prisma } from '../../db/prisma.js';
 import { toTrackDTO } from '../music/music.service.js';
@@ -34,6 +35,7 @@ export function toRoomDTO(room: {
   privacy: RoomPrivacy;
   queueMode: QueueMode;
   voteSkipThreshold: number;
+  maxParticipants?: number;
   allowParticipantControl: boolean;
   allowParticipantQueue: boolean;
   isClosed: boolean;
@@ -47,6 +49,7 @@ export function toRoomDTO(room: {
     privacy: room.privacy,
     queueMode: room.queueMode,
     voteSkipThreshold: room.voteSkipThreshold,
+    maxParticipants: room.maxParticipants ?? 10,
     allowParticipantControl: room.allowParticipantControl,
     allowParticipantQueue: room.allowParticipantQueue,
     isClosed: room.isClosed,
@@ -82,6 +85,7 @@ export class RoomRepository {
     privacy: RoomPrivacy;
     queueMode: QueueMode;
     voteSkipThreshold: number;
+    maxParticipants: number;
     allowParticipantControl: boolean;
     allowParticipantQueue: boolean;
   }): Promise<RoomDTO> {
@@ -96,6 +100,7 @@ export class RoomRepository {
           privacy: params.privacy,
           queueMode: params.queueMode,
           voteSkipThreshold: params.voteSkipThreshold,
+          maxParticipants: params.maxParticipants,
           allowParticipantControl: params.allowParticipantControl,
           allowParticipantQueue: params.allowParticipantQueue,
         },
@@ -230,6 +235,7 @@ export class RoomRepository {
       privacy: RoomPrivacy;
       queueMode: QueueMode;
       voteSkipThreshold: number;
+      maxParticipants: number;
       allowParticipantControl: boolean;
       allowParticipantQueue: boolean;
     }>,
@@ -320,6 +326,33 @@ export class RoomRepository {
     }));
   }
 
+  async listPlayedItems(roomId: string): Promise<QueueItemDTO[]> {
+    const rows = await prisma.queueItem.findMany({
+      where: { roomId, status: 'PLAYED' },
+      include: {
+        track: true,
+        addedBy: { select: { displayName: true } },
+      },
+      orderBy: [{ createdAt: 'asc' }],
+    });
+
+    return rows
+      .sort((a, b) => {
+        const aTime = (a as { updatedAt?: Date }).updatedAt?.getTime() ?? a.createdAt.getTime();
+        const bTime = (b as { updatedAt?: Date }).updatedAt?.getTime() ?? b.createdAt.getTime();
+        return aTime - bTime;
+      })
+      .map((row, idx) => ({
+        id: row.id,
+        roomId: row.roomId,
+        track: toTrackDTO(row.track),
+        addedById: row.addedById,
+        addedByName: row.addedBy.displayName,
+        position: idx,
+        createdAt: row.createdAt.toISOString(),
+      }));
+  }
+
   async listRecentMessages(roomId: string, limit = 50): Promise<ChatMessageDTO[]> {
     const rows = await prisma.chatMessage.findMany({
       where: { roomId },
@@ -336,6 +369,7 @@ export class RoomRepository {
       senderAvatarUrl: row.sender.avatarUrl,
       message: row.message,
       type: row.type,
+      sticker: parseStickerMessage(row.message),
       createdAt: row.createdAt.toISOString(),
     }));
   }
