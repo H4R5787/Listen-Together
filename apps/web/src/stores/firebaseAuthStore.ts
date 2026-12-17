@@ -16,7 +16,7 @@ interface FirebaseAuthState {
   logoutFirebaseUser: () => Promise<void>;
 }
 
-let inFlightSync: { uid: string; promise: Promise<boolean> } | null = null;
+let inFlightSync: { uid: string; token: object; promise: Promise<boolean> } | null = null;
 
 export async function syncBackendAccountSession(
   user: Pick<User, 'uid' | 'email' | 'emailVerified'> & { getIdToken?: () => Promise<string> },
@@ -32,6 +32,7 @@ export async function syncBackendAccountSession(
   }
 
   const getIdToken = user.getIdToken.bind(user);
+  const token = {};
   const promise = (async () => {
     try {
       const idToken = await getIdToken();
@@ -41,13 +42,13 @@ export async function syncBackendAccountSession(
     } catch {
       return false;
     } finally {
-      if (inFlightSync?.promise === promise) {
+      if (inFlightSync?.token === token) {
         inFlightSync = null;
       }
     }
   })();
 
-  inFlightSync = { uid: user.uid, promise };
+  inFlightSync = { uid: user.uid, token, promise };
   return promise;
 }
 
