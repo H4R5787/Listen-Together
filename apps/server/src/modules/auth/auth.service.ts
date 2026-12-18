@@ -100,14 +100,29 @@ export class AuthService {
         },
       });
     } else {
-      record = await prisma.user.create({
-        data: {
-          id: userId,
-          displayName: candidateName,
-          avatarUrl: firebaseUser.picture,
-          isGuest: false,
-        },
-      });
+      try {
+        record = await prisma.user.create({
+          data: {
+            id: userId,
+            displayName: candidateName,
+            avatarUrl: firebaseUser.picture,
+            isGuest: false,
+          },
+        });
+      } catch {
+        const raced = await prisma.user.findUnique({ where: { id: userId } });
+        if (!raced) {
+          throw new AppError(500, 'INTERNAL_ERROR', 'Unable to provision user account');
+        }
+        record = await prisma.user.update({
+          where: { id: userId },
+          data: {
+            displayName: requestedDisplayName ? candidateName : raced.displayName,
+            isGuest: false,
+            ...(firebaseUser.picture && !raced.avatarUrl ? { avatarUrl: firebaseUser.picture } : {}),
+          },
+        });
+      }
     }
 
     const token = signGuestToken({
@@ -169,14 +184,18 @@ export class AuthService {
     const normalizedName = normalizeDisplayName(payload.displayName);
     if (!normalizedName) return;
 
-    await prisma.user.create({
-      data: {
-        id: payload.sub,
-        displayName: normalizedName,
-        avatarUrl: null,
-        isGuest: payload.isGuest,
-      },
-    });
+    try {
+      await prisma.user.create({
+        data: {
+          id: payload.sub,
+          displayName: normalizedName,
+          avatarUrl: null,
+          isGuest: payload.isGuest,
+        },
+      });
+    } catch {
+      // Ignore concurrent insert race for the same user id
+    }
   }
 }
 

@@ -11,6 +11,8 @@ const mockGetAdminAuthStatus = vi.fn();
 const mockSetupAdmin = vi.fn();
 const mockLoginAdmin = vi.fn();
 const mockCreateGuestSession = vi.fn();
+const mockExchangeFirebaseSession = vi.fn();
+const mockLogoutAccountSession = vi.fn();
 
 const mockSignInWithFirebaseEmail = vi.fn();
 const mockSignUpWithFirebaseEmail = vi.fn();
@@ -23,6 +25,8 @@ vi.mock('../lib/api', () => ({
     setupAdmin: (...args: unknown[]) => mockSetupAdmin(...args),
     loginAdmin: (...args: unknown[]) => mockLoginAdmin(...args),
     createGuestSession: (...args: unknown[]) => mockCreateGuestSession(...args),
+    exchangeFirebaseSession: (...args: unknown[]) => mockExchangeFirebaseSession(...args),
+    logoutAccountSession: (...args: unknown[]) => mockLogoutAccountSession(...args),
   },
 }));
 
@@ -77,6 +81,17 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
     useFirebaseAuthStore.getState().setFirebaseUser(null);
     mockGetAdminAuthStatus.mockResolvedValue({ setupRequired: false, envConfigured: true });
     mockSignOutFirebase.mockResolvedValue(undefined);
+    mockLogoutAccountSession.mockResolvedValue({ ok: true });
+    mockExchangeFirebaseSession.mockResolvedValue({
+      user: {
+        id: 'acc-1',
+        displayName: 'Listener',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: '2026-12-16T00:00:00.000Z',
+      },
+      token: 'acc-jwt',
+    });
   });
 
   it('shows Sign In instead of Admin in the public header', () => {
@@ -97,6 +112,7 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
         uid: 'fb-user-1',
         email: 'listener@example.com',
         emailVerified: true,
+        getIdToken: vi.fn().mockResolvedValue('fb-id-token-1'),
       },
     });
 
@@ -126,6 +142,8 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
     });
 
     expect(await screen.findByText('Dashboard Loaded')).toBeInTheDocument();
+    expect(mockExchangeFirebaseSession).toHaveBeenCalledWith('fb-id-token-1');
+    expect(useAuthStore.getState().token).toBe('acc-jwt');
     expect(useFirebaseAuthStore.getState().firebaseUser).toEqual({
       uid: 'fb-user-1',
       email: 'listener@example.com',
@@ -303,6 +321,7 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
         uid: 'fb-google-1',
         email: 'googleuser@gmail.com',
         emailVerified: true,
+        getIdToken: vi.fn().mockResolvedValue('fb-google-id-token'),
       },
     });
 
@@ -323,10 +342,42 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
     });
 
     expect(await screen.findByText('Dashboard Loaded')).toBeInTheDocument();
+    expect(mockExchangeFirebaseSession).toHaveBeenCalledWith('fb-google-id-token');
+    expect(useAuthStore.getState().token).toBe('acc-jwt');
     expect(useFirebaseAuthStore.getState().firebaseUser).toEqual({
       uid: 'fb-google-1',
       email: 'googleuser@gmail.com',
     });
+  });
+
+  it('shows an error and stays on /login if backend session sync fails after Google sign-in', async () => {
+    mockSignInWithFirebaseGoogle.mockResolvedValue({
+      status: 'verified',
+      user: {
+        uid: 'fb-google-2',
+        email: 'googlefail@gmail.com',
+        emailVerified: true,
+        getIdToken: vi.fn().mockResolvedValue('fb-google-fail-token'),
+      },
+    });
+    mockExchangeFirebaseSession.mockRejectedValueOnce(new Error('Backend unavailable'));
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<div>Dashboard Loaded</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const googleBtn = await screen.findByRole('button', { name: /Continue with Google/i });
+    fireEvent.click(googleBtn);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not finish syncing your account session. Please try again.',
+    );
+    expect(screen.queryByText('Dashboard Loaded')).not.toBeInTheDocument();
   });
 
   it('handles Google popup close quietly and surfaces provider errors', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const roomPrivacySchema = z.enum(['PRIVATE', 'UNLISTED']);
 export const queueModeSchema = z.enum(['FCFS', 'TAKE_TURNS', 'VOTE_SKIP', 'HOST_ONLY']);
+export const playlistPlaybackPermissionSchema = z.enum(['EVERYONE', 'HOST_ONLY']);
 
 export const guestAuthSchema = z.object({
   displayName: z.string().trim().min(1, 'Display name is required').max(32, 'Max 32 characters'),
@@ -26,6 +27,7 @@ export const createRoomSchema = z.object({
     .default(DEFAULT_ROOM_PARTICIPANTS),
   allowParticipantControl: z.boolean().default(true),
   allowParticipantQueue: z.boolean().default(true),
+  sourcePlaylistId: z.string().uuid().nullable().optional(),
 });
 
 export const joinRoomSchema = z.object({
@@ -298,6 +300,7 @@ export const updateProfileDisplayNameSchema = z.object({
 export const createPlaylistSchema = z.object({
   name: z.string().trim().min(1, 'Playlist name is required').max(64, 'Max 64 characters'),
   description: z.string().trim().max(200, 'Max 200 characters').nullable().optional(),
+  playbackPermission: playlistPlaybackPermissionSchema.default('EVERYONE'),
   tracks: z.array(trackInputSchema).max(100).optional(),
 });
 
@@ -305,10 +308,17 @@ export const updatePlaylistSchema = z
   .object({
     name: z.string().trim().min(1, 'Playlist name is required').max(64, 'Max 64 characters').optional(),
     description: z.string().trim().max(200, 'Max 200 characters').nullable().optional(),
+    playbackPermission: playlistPlaybackPermissionSchema.optional(),
   })
-  .refine((data) => data.name !== undefined || data.description !== undefined, {
-    message: 'At least one playlist field must be updated',
-  });
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.description !== undefined ||
+      data.playbackPermission !== undefined,
+    {
+      message: 'At least one playlist field must be updated',
+    },
+  );
 
 export const addPlaylistTrackSchema = z.object({
   track: trackInputSchema,

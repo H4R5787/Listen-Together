@@ -242,6 +242,12 @@ export function SearchAndQueuePanel({
   const canSearch = canAdd || canSuggest;
   const canReorder = canReorderQueue(role, room);
 
+  useEffect(() => {
+    if (!canAdd && playlistsOpen) {
+      setPlaylistsOpen(false);
+    }
+  }, [canAdd, playlistsOpen]);
+
   const recordRecentKeyword = useCallback((kw: string) => {
     const clean = kw.trim();
     if (!clean || isDirectUrlInput(clean)) return;
@@ -709,7 +715,7 @@ export function SearchAndQueuePanel({
         </div>
 
         {canAdd && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <input
               ref={fileInputRef}
               type="file"
@@ -722,7 +728,7 @@ export function SearchAndQueuePanel({
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex flex-1 min-w-[140px] items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.16] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3 py-2 text-xs font-medium text-zinc-200 transition disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex flex-1 min-w-0 items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.16] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3 py-2 text-xs font-medium text-zinc-200 transition disabled:opacity-50 whitespace-nowrap"
             >
               {uploading ? (
                 <>
@@ -769,7 +775,7 @@ export function SearchAndQueuePanel({
           </div>
         )}
 
-        {canUseAccountPlaylists && playlistsOpen && (
+        {canAdd && canUseAccountPlaylists && playlistsOpen && (
           <div className="rounded-xl border border-emerald-500/25 bg-obsidian-950/90 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-emerald-300">
@@ -799,14 +805,14 @@ export function SearchAndQueuePanel({
                 No saved playlists yet. Save tracks or visit Playlists in the header to create one.
               </p>
             ) : (
-              <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
+              <div className="max-h-48 overflow-y-auto overflow-x-hidden space-y-2 pr-0.5 sm:pr-1">
                 {savedPlaylists.map((pl) => (
                   <div
                     key={pl.id}
-                    className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-2.5 space-y-2"
+                    className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-2.5 space-y-2 min-w-0"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-semibold text-white">{pl.name}</div>
                         <div className="text-[10px] text-zinc-400">
                           {pl.trackCount} {pl.trackCount === 1 ? 'track' : 'tracks'}
@@ -857,7 +863,7 @@ export function SearchAndQueuePanel({
       </div>
 
       {/* Scrollable Video Suggestions + Played + Now Playing + Upcoming Queue List */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 space-y-3">
         {searching && results.length === 0 && (
           <div className="flex items-center justify-center gap-2 rounded-xl border border-white/[0.06] bg-obsidian-950/60 px-3 py-4 text-xs text-zinc-300">
             <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -866,15 +872,15 @@ export function SearchAndQueuePanel({
         )}
 
         {results.length > 0 && (
-          <div className="space-y-2 rounded-xl bg-obsidian-950/80 border border-emerald-500/25 p-2.5">
-            <div className="flex items-center justify-between px-1">
+          <div className="space-y-2 rounded-xl bg-obsidian-950/80 border border-emerald-500/25 p-2.5 min-w-0 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 px-1">
               <span className="text-[11px] font-semibold text-emerald-300">
                 Video Results ({results.length})
               </span>
               <button
                 type="button"
                 onClick={() => setResults([])}
-                className="text-[11px] text-zinc-400 hover:text-white"
+                className="text-[11px] text-zinc-400 hover:text-white shrink-0"
               >
                 Clear
               </button>
@@ -883,42 +889,44 @@ export function SearchAndQueuePanel({
               {results.map((track) => (
                 <div
                   key={track.providerTrackId}
-                  className="flex items-center gap-2.5 sm:gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2 hover:bg-white/[0.06] transition min-w-0"
+                  className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 sm:p-2 hover:bg-white/[0.06] transition min-w-0"
                 >
-                  <div className="relative w-16 sm:w-24 aspect-video shrink-0 overflow-hidden rounded-lg bg-obsidian-900 border border-white/[0.08]">
-                    {track.artworkUrl ? (
-                      <img
-                        src={track.artworkUrl}
-                        alt={track.title}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                        <Film className="h-4 w-4" />
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                    <div className="relative w-16 sm:w-24 aspect-video shrink-0 overflow-hidden rounded-lg bg-obsidian-900 border border-white/[0.08]">
+                      {track.artworkUrl ? (
+                        <img
+                          src={track.artworkUrl}
+                          alt={track.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                          <Film className="h-4 w-4" />
+                        </div>
+                      )}
+                      {track.durationMs && (
+                        <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.5 font-mono text-[9px] font-medium text-white">
+                          {formatMs(track.durationMs)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 text-xs font-medium leading-snug text-white break-words">
+                        {track.title}
                       </div>
-                    )}
-                    {track.durationMs && (
-                      <span className="absolute bottom-1 right-1 rounded bg-black/80 px-1 py-0.5 font-mono text-[9px] font-medium text-white">
-                        {formatMs(track.durationMs)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 text-xs font-medium leading-snug text-white">
-                      {track.title}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-zinc-400">
-                      {track.artist}
+                      <div className="mt-0.5 truncate text-[11px] text-zinc-400">
+                        {track.artist}
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center justify-end gap-1.5 w-full sm:w-auto shrink-0">
                     {canUseAccountPlaylists && (
                       <button
                         type="button"
                         onClick={() => openSaveTrackModal(track)}
                         aria-label={`Save ${track.title} to playlist`}
                         title="Save to playlist"
-                        className="rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] p-1.5 text-zinc-300 hover:text-emerald-300 transition"
+                        className="rounded-lg border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] p-1.5 text-zinc-300 hover:text-emerald-300 transition shrink-0"
                       >
                         <BookmarkPlus className="h-3.5 w-3.5" />
                       </button>
@@ -928,9 +936,9 @@ export function SearchAndQueuePanel({
                         type="button"
                         disabled={addingId === track.providerTrackId}
                         onClick={() => void handleAdd(track)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 transition shrink-0"
+                        className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 transition shrink-0 whitespace-nowrap"
                       >
-                        <Plus className="h-3.5 w-3.5" />
+                        <Plus className="h-3.5 w-3.5 shrink-0" />
                         <span>Add</span>
                       </button>
                     ) : canSuggest ? (
@@ -938,9 +946,9 @@ export function SearchAndQueuePanel({
                         type="button"
                         disabled={addingId === track.providerTrackId}
                         onClick={() => void handleSuggest(track)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition shrink-0"
+                        className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 transition shrink-0 whitespace-nowrap"
                       >
-                        <Send className="h-3 w-3" />
+                        <Send className="h-3 w-3 shrink-0" />
                         <span>Suggest</span>
                       </button>
                     ) : null}
@@ -968,12 +976,12 @@ export function SearchAndQueuePanel({
               return (
                 <div
                   key={`played-${item.id}`}
-                  className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-white/[0.015] p-2.5 opacity-80"
+                  className="flex items-center gap-2.5 rounded-xl border border-white/[0.05] bg-white/[0.015] p-2.5 opacity-80 min-w-0"
                 >
                   <TrackThumbnail track={item.track} />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 overflow-hidden">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="truncate text-xs font-medium text-zinc-200">
+                      <span className="truncate min-w-0 text-xs font-medium text-zinc-200">
                         {item.track.title}
                       </span>
                       {badge && (
@@ -1004,11 +1012,11 @@ export function SearchAndQueuePanel({
             })}
 
             {currentTrack && (
-              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+              <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 min-w-0">
                 <TrackThumbnail track={currentTrack} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 overflow-hidden">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="truncate text-xs font-semibold text-white">
+                    <span className="truncate min-w-0 text-xs font-semibold text-white">
                       {currentTrack.title}
                     </span>
                     {(() => {
@@ -1044,15 +1052,15 @@ export function SearchAndQueuePanel({
               return (
                 <div
                   key={item.id}
-                  className="group flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5 hover:bg-white/[0.05] transition"
+                  className="group flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5 hover:bg-white/[0.05] transition min-w-0"
                 >
                   <span className="w-5 text-center font-mono text-[11px] text-zinc-500 shrink-0">
                     {idx + 1}
                   </span>
                   <TrackThumbnail track={item.track} />
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 overflow-hidden">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="truncate text-xs font-medium text-white">
+                      <span className="truncate min-w-0 text-xs font-medium text-white">
                         {item.track.title}
                       </span>
                       {badge && (

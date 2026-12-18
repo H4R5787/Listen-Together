@@ -1,4 +1,4 @@
-import { render, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MusicSearchResult, RoomSnapshotDTO } from '@listen-together/shared';
@@ -229,5 +229,69 @@ describe('ListeningRoomPage initial playlist seeding', () => {
 
     await waitFor(() => expect(mockJoinRoomById).toHaveBeenCalledTimes(2));
     expect(mockAddTrack).not.toHaveBeenCalled();
+  });
+
+  it('immediately restricts participant playback and queue controls when room transitions to HOST_ONLY', async () => {
+    const baseSnapshot = makeSnapshot(true);
+    const participantUserId = 'listener-2';
+    useAuthStore.getState().setSession(
+      {
+        id: participantUserId,
+        displayName: 'Bob Listener',
+        avatarUrl: null,
+        isGuest: true,
+        createdAt: new Date().toISOString(),
+      },
+      'tok-bob',
+    );
+
+    const participantSnapshot: RoomSnapshotDTO = {
+      ...baseSnapshot,
+      participants: [
+        ...baseSnapshot.participants,
+        {
+          id: 'p-2',
+          userId: participantUserId,
+          displayName: 'Bob Listener',
+          avatarUrl: null,
+          role: 'PARTICIPANT',
+          isConnected: true,
+          joinedAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+        },
+      ],
+    };
+
+    useRoomStore.getState().applySnapshot(participantSnapshot);
+    useRoomStore.getState().setConnectionStatus('connected');
+
+    render(
+      <MemoryRouter initialEntries={['/room/room-reload-test']}>
+        <Routes>
+          <Route path="/room/:roomId" element={<ListeningRoomPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    // Initially EVERYONE mode -> Pause and Upload/My Queue controls enabled
+    expect(await screen.findByRole('button', { name: 'Pause' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Upload MP3 \/ MP4/i })).toBeEnabled();
+
+    // Live socket update flips room to HOST_ONLY
+    act(() => {
+      useRoomStore.getState().setRoom({
+        ...participantSnapshot.room,
+        queueMode: 'HOST_ONLY',
+        allowParticipantControl: false,
+        allowParticipantQueue: false,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Skip track' })).toBeDisabled();
+      expect(screen.getByLabelText('Seek playback position')).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /Upload MP3 \/ MP4/i })).not.toBeInTheDocument();
+    });
   });
 });

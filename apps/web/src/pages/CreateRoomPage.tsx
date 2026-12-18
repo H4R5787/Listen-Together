@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, Globe, Radio, ArrowRight, Users } from 'lucide-react';
+import { Lock, Globe, Radio, ArrowRight, Users, ListMusic } from 'lucide-react';
 import {
   DEFAULT_ROOM_PARTICIPANTS,
   MAX_ROOM_PARTICIPANTS,
@@ -8,10 +8,12 @@ import {
   ROOM_CAPACITY_PRESETS,
   type QueueMode,
   type RoomPrivacy,
+  type SavedPlaylistDTO,
 } from '@listen-together/shared';
 import { Navbar } from '../components/layout/Navbar';
 import { api } from '../lib/api';
 import { useAuthStore } from '../stores/authStore';
+import { ensureRegisteredBackendSession, useFirebaseAuthStore } from '../stores/firebaseAuthStore';
 
 const QUEUE_MODES: Array<{ value: QueueMode; label: string; description: string }> = [
   {
@@ -49,6 +51,11 @@ export function CreateRoomPage() {
       setDisplayName(user.displayName);
     }
   }, [user?.displayName, displayName]);
+  const firebaseUser = useFirebaseAuthStore((s) => s.firebaseUser);
+  const isRegisteredAccount = Boolean(firebaseUser) || Boolean(user && !user.isGuest);
+
+  const [savedPlaylists, setSavedPlaylists] = useState<SavedPlaylistDTO[]>([]);
+  const [selectedPlaylistId, setSelectedPlaylistId] = useState<string>('');
   const [roomName, setRoomName] = useState('');
   const [privacy, setPrivacy] = useState<RoomPrivacy>('PRIVATE');
   const [queueMode, setQueueMode] = useState<QueueMode>('FCFS');
@@ -58,6 +65,48 @@ export function CreateRoomPage() {
   const [allowParticipantQueue, setAllowParticipantQueue] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isRegisteredAccount) {
+      setSavedPlaylists([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        await ensureRegisteredBackendSession();
+        const res = await api.listPlaylists();
+        if (!cancelled) {
+          setSavedPlaylists(res.playlists);
+        }
+      } catch {
+        // Optional helper dropdown; ignore load errors
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isRegisteredAccount]);
+
+  const selectedPlaylist = savedPlaylists.find((p) => p.id === selectedPlaylistId) ?? null;
+
+  function handleSelectPlaylist(playlistId: string) {
+    setSelectedPlaylistId(playlistId);
+    const chosen = savedPlaylists.find((p) => p.id === playlistId);
+    if (!chosen) return;
+    if (!roomName.trim()) {
+      setRoomName(chosen.name.slice(0, 64));
+    }
+    if (chosen.playbackPermission === 'HOST_ONLY') {
+      setQueueMode('HOST_ONLY');
+      setAllowParticipantControl(false);
+      setAllowParticipantQueue(false);
+    } else if (queueMode === 'HOST_ONLY') {
+      setQueueMode('FCFS');
+      setAllowParticipantControl(true);
+      setAllowParticipantQueue(true);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -99,9 +148,24 @@ export function CreateRoomPage() {
         maxParticipants: normalizedCapacity,
         allowParticipantControl: isHostOnly ? false : allowParticipantControl,
         allowParticipantQueue: isHostOnly ? false : allowParticipantQueue,
+        ...(selectedPlaylist ? { sourcePlaylistId: selectedPlaylist.id } : {}),
       });
 
-      navigate(`/room/${room.id}`);
+      const initialTracks =
+        selectedPlaylist?.tracks.map((item) => ({
+          provider: item.track.provider,
+          providerTrackId: item.track.providerTrackId,
+          title: item.track.title,
+          artist: item.track.artist,
+          artworkUrl: item.track.artworkUrl,
+          durationMs: item.track.durationMs,
+          isEmbeddable: item.track.isEmbeddable,
+        })) ?? [];
+
+      navigate(
+        `/room/${room.id}`,
+        initialTracks.length > 0 ? { state: { initialTracks } } : undefined,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create room');
     } finally {
@@ -113,13 +177,13 @@ export function CreateRoomPage() {
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
       <Navbar />
 
-      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-6 sm:py-10 sm:px-6">
-        <div className="glass-surface rounded-3xl p-5 sm:p-8">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-6 sm:py-10 sm:px-6 min-w-0">
+        <div className="glass-surface rounded-3xl p-5 sm:p-8 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
               <Radio className="h-5 w-5" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h1 className="text-xl font-bold text-white">Create a Listening Room</h1>
               <p className="text-sm text-zinc-400">
                 Set up your private room and invite friends with one link.
@@ -127,9 +191,9 @@ export function CreateRoomPage() {
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-7 space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
+          <form onSubmit={handleSubmit} className="mt-7 space-y-6 min-w-0">
+            <div className="grid gap-4 sm:grid-cols-2 min-w-0">
+              <div className="min-w-0">
                 <label htmlFor="create-display-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Your Display Name
                 </label>
@@ -141,11 +205,11 @@ export function CreateRoomPage() {
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="e.g., Maya"
-                  className="w-full rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
+                  className="w-full min-w-0 rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="create-room-name" className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Room Name
                 </label>
@@ -157,10 +221,42 @@ export function CreateRoomPage() {
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
                   placeholder="e.g., Late Night Lo-Fi"
-                  className="w-full rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
+                  className="w-full min-w-0 rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
                 />
               </div>
             </div>
+
+            {savedPlaylists.length > 0 && (
+              <div className="min-w-0">
+                <label
+                  htmlFor="create-room-playlist"
+                  className="flex items-center gap-1.5 text-xs font-medium text-zinc-300 mb-1.5"
+                >
+                  <ListMusic className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span>Start from Saved Playlist (Optional)</span>
+                </label>
+                <select
+                  id="create-room-playlist"
+                  value={selectedPlaylistId}
+                  onChange={(e) => handleSelectPlaylist(e.target.value)}
+                  className="w-full max-w-full min-w-0 truncate rounded-xl bg-obsidian-900 border border-white/[0.1] px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400/60"
+                >
+                  <option value="">Start with an empty queue</option>
+                  {savedPlaylists.map((pl) => (
+                    <option key={pl.id} value={pl.id}>
+                      {pl.name} ({pl.trackCount} {pl.trackCount === 1 ? 'track' : 'tracks'} ·{' '}
+                      {pl.playbackPermission === 'HOST_ONLY' ? 'Host Only' : 'Everyone'})
+                    </option>
+                  ))}
+                </select>
+                {selectedPlaylist && (
+                  <p className="mt-1.5 text-[11px] text-zinc-400">
+                    Updating this playlist&apos;s playback permissions in your profile will
+                    automatically sync with this active room.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Privacy */}
             <div>

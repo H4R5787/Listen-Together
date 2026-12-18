@@ -164,12 +164,45 @@ export class MediaService {
   private accountMediaLoaded = false;
   private writeQueue: Promise<void> = Promise.resolve();
 
+  private getCandidateAccountMediaFiles(): string[] {
+    const candidates = [
+      ACCOUNT_MEDIA_FILE,
+      path.resolve(process.cwd(), '.data', 'account-media.json'),
+      path.resolve(storagePaths.baseDir, 'apps', 'server', '.data', 'account-media.json'),
+    ];
+    return Array.from(new Set(candidates.map((p) => path.resolve(p))));
+  }
+
+  private getCandidateUploadDirs(): string[] {
+    const candidates = [
+      UPLOAD_DIR,
+      path.resolve(process.cwd(), 'uploads'),
+      path.resolve(storagePaths.baseDir, 'apps', 'server', 'uploads'),
+    ];
+    return Array.from(new Set(candidates.map((p) => path.resolve(p))));
+  }
+
+  private resolveExistingMediaPath(fileId: string): string | null {
+    if (!UPLOAD_TRACK_ID_REGEX.test(fileId)) {
+      throw new AppError(400, 'INVALID_INPUT', 'Invalid media file identifier');
+    }
+    for (const dir of this.getCandidateUploadDirs()) {
+      const normalizedDir = dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`;
+      const resolved = path.resolve(dir, fileId);
+      if (resolved.startsWith(normalizedDir) && fs.existsSync(resolved)) {
+        return resolved;
+      }
+    }
+    return null;
+  }
+
   private resolveSafePath(fileId: string): string {
     if (!UPLOAD_TRACK_ID_REGEX.test(fileId)) {
       throw new AppError(400, 'INVALID_INPUT', 'Invalid media file identifier');
     }
+    const normalizedDir = UPLOAD_DIR.endsWith(path.sep) ? UPLOAD_DIR : `${UPLOAD_DIR}${path.sep}`;
     const resolved = path.resolve(UPLOAD_DIR, fileId);
-    if (!resolved.startsWith(UPLOAD_DIR + path.sep)) {
+    if (!resolved.startsWith(normalizedDir)) {
       throw new AppError(400, 'INVALID_INPUT', 'Invalid media file path');
     }
     return resolved;
@@ -180,44 +213,57 @@ export class MediaService {
     this.accountMediaLoaded = true;
     if (env.IS_TEST) return;
 
-    try {
-      const raw = await readFile(ACCOUNT_MEDIA_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as { media?: SerializedMediaRecord[] };
-      if (!Array.isArray(parsed?.media)) return;
+    let loadedFromLegacyPath = false;
+    for (const mediaFile of this.getCandidateAccountMediaFiles()) {
+      try {
+        const raw = await readFile(mediaFile, 'utf8');
+        const parsed = JSON.parse(raw) as { media?: SerializedMediaRecord[] };
+        if (!Array.isArray(parsed?.media)) continue;
 
-      for (const item of parsed.media) {
-        if (
-          !item ||
-          typeof item.fileId !== 'string' ||
-          typeof item.ownerId !== 'string' ||
-          !UPLOAD_TRACK_ID_REGEX.test(item.fileId) ||
-          !(item.ext in EXTENSION_META)
-        ) {
-          continue;
-        }
-        const safePath = this.resolveSafePath(item.fileId);
-        if (!fs.existsSync(safePath)) continue;
+        let addedCount = 0;
+        for (const item of parsed.media) {
+          if (
+            !item ||
+            typeof item.fileId !== 'string' ||
+            typeof item.ownerId !== 'string' ||
+            !UPLOAD_TRACK_ID_REGEX.test(item.fileId) ||
+            !(item.ext in EXTENSION_META)
+          ) {
+            continue;
+          }
+          const existingPath = this.resolveExistingMediaPath(item.fileId);
+          if (!existingPath) continue;
 
-        if (!this.registry.has(item.fileId)) {
-          this.registry.set(item.fileId, {
-            fileId: item.fileId,
-            roomId: item.roomId ?? null,
-            ownerId: item.ownerId,
-            linkedRoomIds: Array.isArray(item.linkedRoomIds) ? item.linkedRoomIds : [],
-            uploadedById: item.uploadedById,
-            uploadedByName: item.uploadedByName,
-            ext: item.ext,
-            mimeType: item.mimeType,
-            kind: item.kind,
-            title: item.title,
-            sizeBytes: item.sizeBytes,
-            durationMs: item.durationMs ?? null,
-            createdAt: new Date(item.createdAt),
-          });
+          if (!this.registry.has(item.fileId)) {
+            this.registry.set(item.fileId, {
+              fileId: item.fileId,
+              roomId: item.roomId ?? null,
+              ownerId: item.ownerId,
+              linkedRoomIds: Array.isArray(item.linkedRoomIds) ? item.linkedRoomIds : [],
+              uploadedById: item.uploadedById,
+              uploadedByName: item.uploadedByName,
+              ext: item.ext,
+              mimeType: item.mimeType,
+              kind: item.kind,
+              title: item.title,
+              sizeBytes: item.sizeBytes,
+              durationMs: item.durationMs ?? null,
+              createdAt: new Date(item.createdAt),
+            });
+            addedCount += 1;
+          }
         }
+
+        if (addedCount > 0 && mediaFile !== path.resolve(ACCOUNT_MEDIA_FILE)) {
+          loadedFromLegacyPath = true;
+        }
+      } catch {
+        // No saved account media index at this path
       }
-    } catch {
-      // No saved account media index yet
+    }
+
+    if (loadedFromLegacyPath) {
+      await this.persistAccountMedia().catch(() => undefined);
     }
   }
 
@@ -245,15 +291,18 @@ export class MediaService {
     }
 
     const payload = JSON.stringify({ media: serializable });
-    this.writeQueue = this.writeQueue.then(async () => {
-      await mkdir(DATA_DIR, { recursive: true });
-      const tmpPath = path.resolve(DATA_DIR, `account-media.${randomUUID()}.tmp`);
-      if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
-        throw new Error('Invalid temp account media path');
-      }
-      await writeFile(tmpPath, payload, 'utf8');
-      await rename(tmpPath, ACCOUNT_MEDIA_FILE);
-    });
+    const normalizedDataDir = DATA_DIR.endsWith(path.sep) ? DATA_DIR : `${DATA_DIR}${path.sep}`;
+    this.writeQueue = this.writeQueue
+      .catch(() => undefined)
+      .then(async () => {
+        await mkdir(DATA_DIR, { recursive: true });
+        const tmpPath = path.resolve(DATA_DIR, `account-media.${randomUUID()}.tmp`);
+        if (!tmpPath.startsWith(normalizedDataDir)) {
+          throw new Error('Invalid temp account media path');
+        }
+        await writeFile(tmpPath, payload, 'utf8');
+        await rename(tmpPath, ACCOUNT_MEDIA_FILE);
+      });
 
     await this.writeQueue;
   }
@@ -459,9 +508,9 @@ export class MediaService {
 
   async retainMediaForAccount(fileId: string, ownerId: string): Promise<UploadedMediaRecord> {
     await this.ensureAccountMediaLoaded();
-    const safePath = this.resolveSafePath(fileId);
+    const existingPath = this.resolveExistingMediaPath(fileId);
     const record = this.registry.get(fileId);
-    if (!record || !fs.existsSync(safePath)) {
+    if (!record || !existingPath) {
       throw new AppError(404, 'NOT_FOUND', 'Uploaded media file is no longer available');
     }
     if (record.ownerId && record.ownerId !== ownerId) {
@@ -480,9 +529,9 @@ export class MediaService {
     fileId: string,
   ): Promise<UploadedMediaRecord> {
     await this.ensureAccountMediaLoaded();
-    const safePath = this.resolveSafePath(fileId);
+    const existingPath = this.resolveExistingMediaPath(fileId);
     const record = this.registry.get(fileId);
-    if (!record || !fs.existsSync(safePath)) {
+    if (!record || !existingPath) {
       throw new AppError(404, 'NOT_FOUND', 'Uploaded media file not found for this room');
     }
 
@@ -551,7 +600,7 @@ export class MediaService {
     fileId: string,
   ): Promise<{ filePath: string; sizeBytes: number; record: UploadedMediaRecord }> {
     const record = await this.assertMediaBelongsToRoom(roomId, fileId);
-    const filePath = this.resolveSafePath(fileId);
+    const filePath = this.resolveExistingMediaPath(fileId) ?? this.resolveSafePath(fileId);
     try {
       const stat = await fs.promises.stat(filePath);
       return { filePath, sizeBytes: stat.size, record };

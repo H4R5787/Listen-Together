@@ -1,15 +1,21 @@
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { createServer } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import jwt from 'jsonwebtoken';
+import { io as createClient, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ClientToServerEvents, ServerToClientEvents } from '@listen-together/shared';
 import { createApp } from '../app.js';
 import { env } from '../config/env.js';
+import { storagePaths } from '../config/storage.js';
 import { clearFirebaseCertCache } from '../modules/auth/firebaseToken.js';
 import { mediaService } from '../modules/music/media.service.js';
-import { playlistService } from '../modules/playlists/playlist.service.js';
+import { PlaylistService, playlistService } from '../modules/playlists/playlist.service.js';
 import { queueService } from '../modules/queue/queue.service.js';
+import { createSocketServer } from '../socket/socketServer.js';
 
 describe('Registered Account Playlists & Firebase Auth Exchange', () => {
   const originalFetch = globalThis.fetch;
@@ -304,7 +310,7 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
       expect(mp3Upload.body.track.provider).toBe('UPLOAD');
       expect(mp3Upload.body.track.title).toBe('sunset-beats');
       expect(mp3Upload.body.track.durationMs).toBe(95000);
-      createdFilePaths.push(path.resolve(process.cwd(), 'uploads', mp3Upload.body.media.fileId));
+      createdFilePaths.push(path.resolve(storagePaths.uploadDir, mp3Upload.body.media.fileId));
 
       const mp4Upload = await request(app)
         .post('/api/playlists/media')
@@ -314,7 +320,7 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
         .send(mp4Buffer);
       expect(mp4Upload.status).toBe(201);
       expect(mp4Upload.body.media.kind).toBe('video');
-      createdFilePaths.push(path.resolve(process.cwd(), 'uploads', mp4Upload.body.media.fileId));
+      createdFilePaths.push(path.resolve(storagePaths.uploadDir, mp4Upload.body.media.fileId));
 
       // Save both uploaded tracks into User A's playlist
       const createPlaylistRes = await request(app)
@@ -369,6 +375,241 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
       expect(Buffer.from(streamRes.body)).toEqual(mp3Buffer);
     } finally {
       await Promise.all(createdFilePaths.map((p) => fs.unlink(p).catch(() => undefined)));
+    }
+  });
+
+  it('persists playlists across service restarts and re-login sessions without duplicates', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lt-playlist-restart-'));
+    const playlistsFile = path.join(tmpDir, 'playlists.json');
+    const app = createApp();
+
+    try {
+      const login1 = await request(app)
+        .post('/api/auth/firebase')
+        .send({
+          idToken: signMockFirebaseIdToken({
+            sub: 'google-uid-persistent',
+            email: 'persist@example.com',
+            name: 'Persistent User',
+          }),
+        })
+        .expect(200);
+      const ownerId = login1.body.user.id as string;
+
+      // Simulate first server lifecycle
+      const serviceRun1 = new PlaylistService({
+        dataDir: tmpDir,
+        playlistsFile,
+        persistOnTest: true,
+      });
+
+      const created = await serviceRun1.createPlaylist(ownerId, {
+        name: 'Saved After Restart',
+        playbackPermission: 'HOST_ONLY',
+        tracks: [
+          {
+            provider: 'YOUTUBE',
+            providerTrackId: 'dQw4w9WgXcQ',
+            title: 'Never Gonna Give You Up',
+            artist: 'Rick Astley',
+            durationMs: 212_000,
+          },
+        ],
+      });
+
+      expect(created.playbackPermission).toBe('HOST_ONLY');
+
+      // Re-login with the same Google account produces the exact same ownerId
+      const login2 = await request(app)
+        .post('/api/auth/firebase')
+        .send({
+          idToken: signMockFirebaseIdToken({
+            sub: 'google-uid-persistent',
+            email: 'persist@example.com',
+            name: 'Persistent User',
+          }),
+        })
+        .expect(200);
+      expect(login2.body.user.id).toBe(ownerId);
+
+      // Simulate fresh server restart reading from disk
+      const serviceRun2 = new PlaylistService({
+        dataDir: tmpDir,
+        playlistsFile,
+        persistOnTest: true,
+      });
+
+      const loaded = await serviceRun2.listUserPlaylists(login2.body.user.id);
+      expect(loaded).toHaveLength(1);
+      expect(loaded[0]!.id).toBe(created.id);
+      expect(loaded[0]!.name).toBe('Saved After Restart');
+      expect(loaded[0]!.playbackPermission).toBe('HOST_ONLY');
+      expect(loaded[0]!.trackCount).toBe(1);
+
+      // Updating and reloading does not duplicate records
+      await serviceRun2.updatePlaylist(ownerId, created.id, { playbackPermission: 'EVERYONE' });
+      const reloaded = await serviceRun2.listUserPlaylists(ownerId);
+      expect(reloaded).toHaveLength(1);
+      expect(reloaded[0]!.playbackPermission).toBe('EVERYONE');
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('syncs playlist Host Only permission updates immediately to active rooms and recreated rooms', async () => {
+    const app = createApp();
+    const httpServer = createServer(app);
+    const io = createSocketServer(httpServer);
+
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, '127.0.0.1', () => resolve());
+    });
+
+    const addr = httpServer.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind test HTTP server');
+    }
+    const port = addr.port;
+
+    let guestSocket: Socket<ServerToClientEvents, ClientToServerEvents> | null = null;
+    try {
+      const hostAuth = await request(app)
+        .post('/api/auth/firebase')
+        .send({
+          idToken: signMockFirebaseIdToken({
+            sub: `host-${randomUUID()}`,
+            email: 'playlist-host@example.com',
+            name: 'Playlist Host',
+          }),
+        })
+        .expect(200);
+      const hostToken = hostAuth.body.token as string;
+
+      const guestAuth = await request(app)
+        .post('/api/auth/guest')
+        .send({ displayName: 'Room Listener' })
+        .expect(200);
+      const guestToken = guestAuth.body.token as string;
+
+      const playlistRes = await request(app)
+        .post('/api/playlists')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .send({
+          name: 'Club Night',
+          playbackPermission: 'EVERYONE',
+          tracks: [
+            {
+              provider: 'YOUTUBE',
+              providerTrackId: 'jfKfPfyJRdk',
+              title: 'Lofi Stream',
+              artist: 'Lofi Girl',
+              durationMs: 180_000,
+            },
+          ],
+        })
+        .expect(201);
+      const playlistId = playlistRes.body.playlist.id as string;
+
+      const roomRes = await request(app)
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .send({
+          name: 'Club Night Room',
+          privacy: 'PRIVATE',
+          queueMode: 'FCFS',
+          allowParticipantControl: true,
+          allowParticipantQueue: true,
+          sourcePlaylistId: playlistId,
+        })
+        .expect(201);
+      const roomId = roomRes.body.room.id as string;
+      const inviteCode = roomRes.body.room.inviteCode as string;
+
+      await request(app)
+        .post('/api/rooms/join-by-code')
+        .set('Authorization', `Bearer ${guestToken}`)
+        .send({ inviteCode })
+        .expect(200);
+
+      guestSocket = createClient(`http://127.0.0.1:${port}`, {
+        transports: ['websocket'],
+        auth: { token: guestToken },
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        guestSocket!.on('connect', () => {
+          guestSocket!.emit('room:join', { roomId }, (ack) => {
+            if (ack.ok) resolve();
+            else reject(new Error(ack.error.message));
+          });
+        });
+        guestSocket!.on('connect_error', reject);
+      });
+
+      const settingsUpdatedPromise = new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for room:settingsUpdated')), 4000);
+        guestSocket!.once('room:settingsUpdated', (payload) => {
+          clearTimeout(timer);
+          resolve(payload);
+        });
+      });
+
+      // Toggle playlist permission to HOST_ONLY while room is active
+      const patchRes = await request(app)
+        .patch(`/api/playlists/${playlistId}`)
+        .set('Authorization', `Bearer ${hostToken}`)
+        .send({ playbackPermission: 'HOST_ONLY' })
+        .expect(200);
+      expect(patchRes.body.playlist.playbackPermission).toBe('HOST_ONLY');
+      expect(patchRes.body.syncedRoomCount).toBe(1);
+
+      const liveUpdate = await settingsUpdatedPromise;
+      expect(liveUpdate.room.id).toBe(roomId);
+      expect(liveUpdate.room.queueMode).toBe('HOST_ONLY');
+      expect(liveUpdate.room.allowParticipantControl).toBe(false);
+      expect(liveUpdate.room.allowParticipantQueue).toBe(false);
+
+      // Participant can no longer queue or control playback in the active room
+      await new Promise<void>((resolve) => {
+        guestSocket!.emit(
+          'queue:add',
+          {
+            roomId,
+            track: {
+              provider: 'YOUTUBE',
+              providerTrackId: '9bZkp7q19f0',
+              title: 'Sneak Add',
+              artist: 'Guest',
+            },
+          },
+          (ack) => {
+            expect(ack.ok).toBe(false);
+            if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+            resolve();
+          },
+        );
+      });
+
+      // Creating/restarting a room from that playlist inherits HOST_ONLY on the backend
+      const recreatedRes = await request(app)
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${hostToken}`)
+        .send({
+          name: 'Club Night Restarted',
+          privacy: 'PRIVATE',
+          queueMode: 'FCFS',
+          allowParticipantControl: true,
+          allowParticipantQueue: true,
+          sourcePlaylistId: playlistId,
+        })
+        .expect(201);
+      expect(recreatedRes.body.room.queueMode).toBe('HOST_ONLY');
+      expect(recreatedRes.body.room.allowParticipantControl).toBe(false);
+      expect(recreatedRes.body.room.allowParticipantQueue).toBe(false);
+    } finally {
+      guestSocket?.disconnect();
+      io.close();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
     }
   });
 });

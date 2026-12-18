@@ -31,6 +31,7 @@ export function toRoomDTO(room: {
   id: string;
   name: string;
   ownerId: string;
+  sourcePlaylistId?: string | null;
   inviteCode: string;
   privacy: RoomPrivacy;
   queueMode: QueueMode;
@@ -45,6 +46,7 @@ export function toRoomDTO(room: {
     id: room.id,
     name: room.name,
     ownerId: room.ownerId,
+    sourcePlaylistId: room.sourcePlaylistId ?? null,
     inviteCode: room.inviteCode,
     privacy: room.privacy,
     queueMode: room.queueMode,
@@ -82,6 +84,7 @@ export class RoomRepository {
   async createRoom(params: {
     name: string;
     ownerId: string;
+    sourcePlaylistId?: string | null;
     privacy: RoomPrivacy;
     queueMode: QueueMode;
     voteSkipThreshold: number;
@@ -96,6 +99,7 @@ export class RoomRepository {
         data: {
           name: params.name,
           ownerId: params.ownerId,
+          sourcePlaylistId: params.sourcePlaylistId ?? null,
           inviteCode,
           privacy: params.privacy,
           queueMode: params.queueMode,
@@ -142,6 +146,21 @@ export class RoomRepository {
     if (!normalized) return null;
     const room = await prisma.room.findUnique({ where: { inviteCode: normalized } });
     return room ? toRoomDTO(room) : null;
+  }
+
+  async findActiveRoomsBySourcePlaylist(
+    playlistId: string,
+    ownerId: string,
+  ): Promise<RoomDTO[]> {
+    const rows = await prisma.room.findMany({
+      where: {
+        sourcePlaylistId: playlistId,
+        ownerId,
+        isClosed: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map(toRoomDTO);
   }
 
   async getParticipant(roomId: string, userId: string): Promise<RoomParticipantDTO | null> {

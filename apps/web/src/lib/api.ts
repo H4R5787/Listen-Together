@@ -6,6 +6,7 @@ import type {
   ChatMessageDTO,
   GiphyStickerDTO,
   MusicSearchResult,
+  PlaylistPlaybackPermission,
   QueueItemDTO,
   RoomDTO,
   RoomParticipantDTO,
@@ -144,6 +145,7 @@ export const api = {
   createPlaylist(input: {
     name: string;
     description?: string | null;
+    playbackPermission?: PlaylistPlaybackPermission;
     tracks?: MusicSearchResult[];
   }) {
     return request<{ playlist: SavedPlaylistDTO }>('/api/playlists', {
@@ -152,11 +154,21 @@ export const api = {
     });
   },
 
-  updatePlaylist(playlistId: string, input: { name?: string; description?: string | null }) {
-    return request<{ playlist: SavedPlaylistDTO }>(`/api/playlists/${encodeURIComponent(playlistId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(input),
-    });
+  updatePlaylist(
+    playlistId: string,
+    input: {
+      name?: string;
+      description?: string | null;
+      playbackPermission?: PlaylistPlaybackPermission;
+    },
+  ) {
+    return request<{ playlist: SavedPlaylistDTO; syncedRoomCount?: number }>(
+      `/api/playlists/${encodeURIComponent(playlistId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+    );
   },
 
   deletePlaylist(playlistId: string) {
@@ -237,6 +249,7 @@ export const api = {
     maxParticipants?: number;
     allowParticipantControl: boolean;
     allowParticipantQueue: boolean;
+    sourcePlaylistId?: string | null;
   }) {
     return request<{ room: RoomDTO; inviteLink: string }>('/api/rooms', {
       method: 'POST',

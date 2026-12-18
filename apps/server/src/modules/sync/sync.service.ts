@@ -5,6 +5,7 @@ import {
   canControlPlayback,
   canSkipDirectly,
   canVoteSkip,
+  computeExpectedPositionMs,
   computeVoteSkipState,
   type MusicProviderType,
   type PlaybackStateDTO,
@@ -123,6 +124,14 @@ export class SyncService {
       activeParticipantCount: connectedCount,
       thresholdPercent,
     }).voteSkip;
+  }
+
+  async clearVoteSkipForRoom(roomId: string): Promise<VoteSkipStateDTO | null> {
+    const room = await roomRepository.findById(roomId);
+    if (!room || room.isClosed) return null;
+    await this.store.clearVoteSkip(roomId);
+    const record = await this.loadOrCreateRecord(roomId);
+    return this.getVoteSkipState(roomId, record.state, room.voteSkipThreshold);
   }
 
   async getRoomSnapshot(roomId: string): Promise<RoomSnapshotDTO> {
@@ -454,8 +463,10 @@ export class SyncService {
         return { advanced: false, state: fallback.state };
       }
 
+      let requesterRole: 'HOST' | 'PARTICIPANT' | null = null;
       if (requesterUserId) {
-        await roomService.requireRoomAccess(roomId, requesterUserId);
+        const access = await roomService.requireRoomAccess(roomId, requesterUserId);
+        requesterRole = access.participant.role;
       }
 
       const record = await this.loadOrCreateRecord(roomId);
@@ -467,6 +478,25 @@ export class SyncService {
           advanced: false,
           state: { ...record.state, serverNow: Date.now() },
         };
+      }
+
+      if (
+        requesterUserId &&
+        room.queueMode === 'HOST_ONLY' &&
+        requesterRole !== 'HOST' &&
+        room.ownerId !== requesterUserId
+      ) {
+        const expectedPos = computeExpectedPositionMs(record.state, Date.now());
+        if (
+          !record.state.durationMs ||
+          (record.state.durationMs > 10_000 && expectedPos + 5_000 < record.state.durationMs)
+        ) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'Host-only mode is active — only the host can skip tracks',
+          );
+        }
       }
 
       const result = await this.advanceToNextTrackLocked(

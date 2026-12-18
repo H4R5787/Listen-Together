@@ -110,8 +110,13 @@ export function LoginPage() {
         setVerificationEmail(result.email);
         return;
       }
+      const synced = await syncBackendAccountSession(result.user);
+      if (!synced) {
+        setFirebaseUser(null);
+        setAccountError('Could not finish syncing your account session. Please try again.');
+        return;
+      }
       setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-      await syncBackendAccountSession(result.user);
       navigate('/dashboard', { replace: true });
     } catch (err) {
       setAccountError(formatFirebaseGoogleError(err));
@@ -216,8 +221,13 @@ export function LoginPage() {
           setVerificationEmail(result.email);
           return;
         }
+        const synced = await syncBackendAccountSession(result.user);
+        if (!synced) {
+          setFirebaseUser(null);
+          setAccountError('Could not finish syncing your account session. Please try again.');
+          return;
+        }
         setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-        await syncBackendAccountSession(result.user);
         navigate('/dashboard', { replace: true });
         return;
       } catch (firebaseErr) {

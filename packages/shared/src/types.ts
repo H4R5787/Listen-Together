@@ -2,6 +2,8 @@ export type RoomPrivacy = 'PRIVATE' | 'UNLISTED';
 
 export type QueueMode = 'FCFS' | 'TAKE_TURNS' | 'VOTE_SKIP' | 'HOST_ONLY';
 
+export type PlaylistPlaybackPermission = 'EVERYONE' | 'HOST_ONLY';
+
 export type ParticipantRole = 'HOST' | 'PARTICIPANT';
 
 export type MusicProviderType = 'YOUTUBE' | 'UPLOAD';
@@ -101,6 +103,7 @@ export interface RoomDTO {
   maxParticipants: number;
   allowParticipantControl: boolean;
   allowParticipantQueue: boolean;
+  sourcePlaylistId?: string | null;
   isClosed: boolean;
   createdAt: string;
 }
@@ -259,6 +262,7 @@ export interface SavedPlaylistDTO {
   ownerId: string;
   name: string;
   description: string | null;
+  playbackPermission: PlaylistPlaybackPermission;
   trackCount: number;
   tracks: SavedPlaylistTrackDTO[];
   createdAt: string;

@@ -324,13 +324,13 @@ export function ProfileMusicFinder({
   }
 
   return (
-    <div className="space-y-3 border-b border-white/[0.06] pb-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+    <div className="space-y-3 border-b border-white/[0.06] pb-5 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 min-w-0">
+        <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold text-white">
             Search Music or Upload MP3 / MP4
           </h2>
-          <p className="text-xs text-zinc-400">
+          <p className="text-xs text-zinc-400 break-words leading-snug">
             {selectedPlaylist
               ? `Search outside music, paste a YouTube URL, or upload audio/video files to "${selectedPlaylist.name}".`
               : 'Search outside music or upload MP3/MP4 files to add directly to a new playlist.'}
@@ -338,15 +338,15 @@ export function ProfileMusicFinder({
         </div>
 
         {playlists.length > 1 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="profile-target-playlist" className="text-[11px] text-zinc-400">
+          <div className="flex items-center gap-2 w-full sm:w-auto min-w-0 sm:max-w-[230px]">
+            <label htmlFor="profile-target-playlist" className="text-[11px] text-zinc-400 shrink-0">
               Target:
             </label>
             <select
               id="profile-target-playlist"
               value={selectedPlaylist?.id ?? ''}
               onChange={(e) => onSelectPlaylist(e.target.value)}
-              className="rounded-lg border border-white/[0.1] bg-obsidian-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-400/60 focus:outline-none"
+              className="flex-1 sm:flex-initial min-w-0 w-full sm:max-w-[180px] truncate rounded-lg border border-white/[0.1] bg-obsidian-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-400/60 focus:outline-none"
             >
               {playlists.map((pl) => (
                 <option key={pl.id} value={pl.id}>
@@ -359,7 +359,7 @@ export function ProfileMusicFinder({
       </div>
 
       {!selectedPlaylist && (
-        <div>
+        <div className="min-w-0">
           <label htmlFor="quick-playlist-name" className="sr-only">
             New playlist name for added tracks
           </label>
@@ -370,14 +370,14 @@ export function ProfileMusicFinder({
             value={quickPlaylistName}
             onChange={(e) => setQuickPlaylistName(e.target.value)}
             placeholder="Optional playlist name (defaults to 'My Playlist' when adding)"
-            className="w-full rounded-xl border border-white/[0.1] bg-obsidian-950/80 px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-white/[0.1] bg-obsidian-950/80 px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
           />
         </div>
       )}
 
       {/* Room-style search bar with live keyword suggestions */}
-      <div ref={searchBoxRef} className="relative">
-        <form onSubmit={handleSearchSubmit} className="flex gap-2">
+      <div ref={searchBoxRef} className="relative min-w-0">
+        <form onSubmit={handleSearchSubmit} className="flex items-stretch gap-2 min-w-0">
           <div className="relative flex-1 min-w-0">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
             <input
@@ -415,7 +415,7 @@ export function ProfileMusicFinder({
           <button
             type="submit"
             disabled={!query.trim() || searching}
-            className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-40 shrink-0 whitespace-nowrap"
+            className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 sm:px-4 py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-40 shrink-0 whitespace-nowrap"
           >
             {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Search'}
           </button>
@@ -458,15 +458,15 @@ export function ProfileMusicFinder({
                     onMouseDown={(e) => e.preventDefault()}
                     onMouseEnter={() => setActiveSuggestionIdx(idx)}
                     onClick={() => void selectKeywordSuggestion(keyword)}
-                    className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition ${
+                    className={`flex w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition ${
                       isActive
                         ? 'bg-emerald-500/15 text-white'
                         : 'text-zinc-200 hover:bg-white/[0.06]'
                     }`}
                   >
-                    <span className="flex items-center gap-2 min-w-0">
+                    <span className="flex items-center gap-2 min-w-0 flex-1">
                       <Search className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      <span className="truncate">{renderHighlightedKeyword(keyword, query)}</span>
+                      <span className="truncate min-w-0">{renderHighlightedKeyword(keyword, query)}</span>
                     </span>
                     <span aria-hidden="true" className="text-[10px] text-zinc-500 shrink-0">
                       ↵
@@ -480,7 +480,7 @@ export function ProfileMusicFinder({
       </div>
 
       {/* MP3 / MP4 Upload Button */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2 min-w-0">
         <input
           ref={fileInputRef}
           type="file"
@@ -494,11 +494,11 @@ export function ProfileMusicFinder({
           type="button"
           disabled={uploading}
           onClick={() => fileInputRef.current?.click()}
-          className="inline-flex flex-1 min-w-[200px] items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.16] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3.5 py-2.5 text-xs font-medium text-zinc-200 transition disabled:opacity-50"
+          className="flex w-full min-w-0 items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.16] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3.5 py-2.5 text-xs font-medium text-zinc-200 transition disabled:opacity-50"
         >
           {uploading ? (
             <>
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400 shrink-0" />
               <span>Uploading media...</span>
             </>
           ) : (
@@ -514,13 +514,13 @@ export function ProfileMusicFinder({
       </div>
 
       {uploadNotice && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 break-words min-w-0">
           {uploadNotice}
         </div>
       )}
 
       {searchError && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 break-words min-w-0">
           {searchError}
         </div>
       )}
@@ -533,56 +533,60 @@ export function ProfileMusicFinder({
       )}
 
       {results.length > 0 && (
-        <div className="rounded-xl border border-emerald-500/25 bg-obsidian-950/90 p-2.5 space-y-2">
-          <div className="flex items-center justify-between px-1">
+        <div className="rounded-xl border border-emerald-500/25 bg-obsidian-950/90 p-2.5 space-y-2 min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 px-1">
             <span className="text-[11px] font-semibold text-emerald-300">
               Search Results ({results.length})
             </span>
             <button
               type="button"
               onClick={() => setResults([])}
-              className="text-[11px] text-zinc-400 hover:text-white"
+              className="text-[11px] text-zinc-400 hover:text-white shrink-0"
             >
               Clear
             </button>
           </div>
-          <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1">
+          <div className="max-h-60 overflow-y-auto overflow-x-hidden space-y-2 sm:space-y-1.5 pr-0.5 sm:pr-1">
             {results.map((track) => {
               const key = `${track.provider}:${track.providerTrackId}`;
               return (
                 <div
                   key={key}
-                  className="flex items-center gap-2.5 sm:gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2 hover:bg-white/[0.05] transition min-w-0"
+                  className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2.5 sm:p-2 hover:bg-white/[0.05] transition min-w-0"
                 >
-                  <div className="relative w-16 sm:w-20 aspect-video shrink-0 overflow-hidden rounded-lg bg-obsidian-900 border border-white/[0.08]">
-                    {track.artworkUrl ? (
-                      <img
-                        src={track.artworkUrl}
-                        alt={track.title}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-500">
-                        <Film className="h-4 w-4" />
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                    <div className="relative w-16 sm:w-20 aspect-video shrink-0 overflow-hidden rounded-lg bg-obsidian-900 border border-white/[0.08]">
+                      {track.artworkUrl ? (
+                        <img
+                          src={track.artworkUrl}
+                          alt={track.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-500">
+                          <Film className="h-4 w-4" />
+                        </div>
+                      )}
+                      {track.durationMs && (
+                        <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-0.5 font-mono text-[9px] font-medium text-white">
+                          {formatMs(track.durationMs)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 text-xs font-medium leading-snug text-white break-words">
+                        {track.title}
                       </div>
-                    )}
-                    {track.durationMs && (
-                      <span className="absolute bottom-0.5 right-0.5 rounded bg-black/80 px-1 py-0.5 font-mono text-[9px] font-medium text-white">
-                        {formatMs(track.durationMs)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 text-xs font-medium text-white">{track.title}</div>
-                    <div className="truncate text-[11px] text-zinc-400">{track.artist}</div>
+                      <div className="truncate text-[11px] text-zinc-400">{track.artist}</div>
+                    </div>
                   </div>
                   <button
                     type="button"
                     disabled={addingKey === key}
                     onClick={() => void handleAddSingleTrack(track)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 transition shrink-0 disabled:opacity-50"
+                    className="inline-flex w-full sm:w-auto items-center justify-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 hover:bg-emerald-500/25 px-3 sm:px-2.5 py-2 sm:py-1.5 text-[11px] font-medium text-emerald-300 transition shrink-0 whitespace-nowrap disabled:opacity-50"
                   >
-                    <Plus className="h-3.5 w-3.5" />
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       {addingKey === key
                         ? 'Adding...'

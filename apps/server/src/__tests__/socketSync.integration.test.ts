@@ -67,6 +67,20 @@ vi.mock('../db/prisma.js', () => {
         }
         return null;
       }),
+      findMany: vi.fn(async ({ where }: any) => {
+        return Array.from(rooms.values()).filter((r) => {
+          if (where?.sourcePlaylistId !== undefined && (r.sourcePlaylistId ?? null) !== where.sourcePlaylistId) {
+            return false;
+          }
+          if (where?.ownerId !== undefined && r.ownerId !== where.ownerId) {
+            return false;
+          }
+          if (where?.isClosed !== undefined && r.isClosed !== where.isClosed) {
+            return false;
+          }
+          return true;
+        });
+      }),
       update: vi.fn(async ({ where, data }: any) => {
         const row = { ...rooms.get(where.id), ...data, updatedAt: new Date() };
         rooms.set(where.id, row);
@@ -723,6 +737,148 @@ describe('Real-Time Socket.IO Synchronization Integration', () => {
   it('supports up to 500 MB upload limit and rejects larger Content-Length payloads cleanly', async () => {
     const { MAX_UPLOAD_BYTES } = await import('../modules/music/media.service.js');
     expect(MAX_UPLOAD_BYTES).toBe(500 * 1024 * 1024);
+  });
+
+  it('blocks non-host playback, queue additions, and premature trackEnded when room is HOST_ONLY', async () => {
+    const aliceAuth = await request(app).post('/api/auth/guest').send({ displayName: 'HostAlice' }).expect(200);
+    const bobAuth = await request(app).post('/api/auth/guest').send({ displayName: 'GuestBob' }).expect(200);
+    const aliceToken = aliceAuth.body.token as string;
+    const bobToken = bobAuth.body.token as string;
+
+    const createRes = await request(app)
+      .post('/api/rooms')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({
+        name: 'Host Only Test Room',
+        privacy: 'PRIVATE',
+        queueMode: 'FCFS',
+        allowParticipantControl: true,
+        allowParticipantQueue: true,
+      })
+      .expect(201);
+    const roomId = createRes.body.room.id as string;
+    const inviteCode = createRes.body.room.inviteCode as string;
+
+    await request(app)
+      .post('/api/rooms/join-by-code')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .send({ inviteCode })
+      .expect(200);
+
+    const aliceSocket = await connectSocket(port, aliceToken);
+    const bobSocket = await connectSocket(port, bobToken);
+
+    await new Promise<void>((resolve) => {
+      aliceSocket.emit('room:join', { roomId }, (ack) => {
+        expect(ack.ok).toBe(true);
+        resolve();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      bobSocket.emit('room:join', { roomId }, (ack) => {
+        expect(ack.ok).toBe(true);
+        resolve();
+      });
+    });
+
+    // Host starts playback
+    const firstTrackChanged = waitForEvent(bobSocket, 'playback:trackChanged');
+    await new Promise<void>((resolve) => {
+      aliceSocket.emit(
+        'queue:add',
+        {
+          roomId,
+          track: {
+            provider: 'YOUTUBE',
+            providerTrackId: 'hostonly001',
+            title: 'Host Controlled Track',
+            artist: 'Host Artist',
+            durationMs: 180_000,
+          },
+        },
+        (ack) => {
+          expect(ack.ok).toBe(true);
+          resolve();
+        },
+      );
+    });
+    const started = await firstTrackChanged;
+
+    // Host switches room to HOST_ONLY
+    const settingsUpdated = waitForEvent(bobSocket, 'room:settingsUpdated');
+    await request(app)
+      .patch(`/api/rooms/${roomId}/settings`)
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ queueMode: 'HOST_ONLY' })
+      .expect(200);
+    const updatedPayload = await settingsUpdated;
+    expect(updatedPayload.room.queueMode).toBe('HOST_ONLY');
+    expect(updatedPayload.room.allowParticipantControl).toBe(false);
+    expect(updatedPayload.room.allowParticipantQueue).toBe(false);
+
+    // Non-host Bob is blocked from pause, seek, skip, queue:add, and premature trackEnded
+    await new Promise<void>((resolve) => {
+      bobSocket.emit('playback:pause', { roomId }, (ack) => {
+        expect(ack.ok).toBe(false);
+        if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      bobSocket.emit('playback:seek', { roomId, positionMs: 10_000 }, (ack) => {
+        expect(ack.ok).toBe(false);
+        if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      bobSocket.emit('playback:skip', { roomId }, (ack) => {
+        expect(ack.ok).toBe(false);
+        if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+        resolve();
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      bobSocket.emit(
+        'playback:trackEnded',
+        {
+          roomId,
+          trackId: started.playback.currentTrackId!,
+          stateVersion: started.playback.stateVersion,
+        },
+        (ack) => {
+          expect(ack.ok).toBe(false);
+          if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+          resolve();
+        },
+      );
+    });
+
+    await new Promise<void>((resolve) => {
+      bobSocket.emit(
+        'queue:add',
+        {
+          roomId,
+          track: {
+            provider: 'YOUTUBE',
+            providerTrackId: 'bobblocked9',
+            title: 'Blocked',
+            artist: 'Bob',
+          },
+        },
+        (ack) => {
+          expect(ack.ok).toBe(false);
+          if (!ack.ok) expect(ack.error.code).toBe('FORBIDDEN');
+          resolve();
+        },
+      );
+    });
+
+    aliceSocket.disconnect();
+    bobSocket.disconnect();
   });
 });
 

@@ -3,6 +3,7 @@ import type {
   ChatMessageType,
   MusicProviderType,
   ParticipantRole,
+  PlaylistPlaybackPermission,
   QueueMode,
   RoomPrivacy,
 } from '@listen-together/shared';
@@ -32,6 +33,7 @@ export interface RoomRecord {
   maxParticipants: number;
   allowParticipantControl: boolean;
   allowParticipantQueue: boolean;
+  sourcePlaylistId?: string | null;
   isClosed: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -112,6 +114,7 @@ export interface SavedPlaylistRecord {
   ownerId: string;
   name: string;
   description: string | null;
+  playbackPermission: PlaylistPlaybackPermission;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -157,7 +160,10 @@ export interface AppPrismaClient {
     findUnique: (args: {
       where: { id?: string; inviteCode?: string };
     }) => Promise<RoomRecord | null>;
-    findMany: (args?: { orderBy?: unknown }) => Promise<RoomRecord[]>;
+    findMany: (args?: {
+      where?: { sourcePlaylistId?: string; ownerId?: string; isClosed?: boolean };
+      orderBy?: unknown;
+    }) => Promise<RoomRecord[]>;
     update: (args: {
       where: { id: string };
       data: Partial<RoomRecord>;
@@ -292,12 +298,23 @@ export interface AppPrismaClient {
     }) => Promise<SavedPlaylistWithTracks | null>;
     count: (args: { where: { ownerId: string } }) => Promise<number>;
     create: (args: {
-      data: { id?: string; ownerId: string; name: string; description: string | null };
+      data: {
+        id?: string;
+        ownerId: string;
+        name: string;
+        description: string | null;
+        playbackPermission?: PlaylistPlaybackPermission;
+      };
       include?: unknown;
     }) => Promise<SavedPlaylistWithTracks>;
     update: (args: {
       where: { id: string };
-      data: Partial<{ name: string; description: string | null; updatedAt: Date }>;
+      data: Partial<{
+        name: string;
+        description: string | null;
+        playbackPermission: PlaylistPlaybackPermission;
+        updatedAt: Date;
+      }>;
       include?: unknown;
     }) => Promise<SavedPlaylistWithTracks>;
     delete: (args: { where: { id: string } }) => Promise<SavedPlaylistRecord>;
@@ -388,6 +405,7 @@ function createInMemoryPrismaClient(): AppPrismaClient {
         const row: RoomRecord = {
           id: randomUUID(),
           ...data,
+          sourcePlaylistId: data.sourcePlaylistId ?? null,
           maxParticipants: data.maxParticipants ?? 10,
           isClosed: false,
           createdAt: now,
@@ -403,8 +421,23 @@ function createInMemoryPrismaClient(): AppPrismaClient {
         }
         return null;
       },
-      findMany: async () =>
-        Array.from(rooms.values()).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()),
+      findMany: async (args) => {
+        const where = args?.where;
+        return Array.from(rooms.values())
+          .filter((r) => {
+            if (where?.sourcePlaylistId !== undefined && r.sourcePlaylistId !== where.sourcePlaylistId) {
+              return false;
+            }
+            if (where?.ownerId !== undefined && r.ownerId !== where.ownerId) {
+              return false;
+            }
+            if (where?.isClosed !== undefined && r.isClosed !== where.isClosed) {
+              return false;
+            }
+            return true;
+          })
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      },
       update: async ({ where, data }) => {
         const existing = rooms.get(where.id);
         if (!existing) throw new Error('Room not found');
@@ -677,6 +710,7 @@ function createInMemoryPrismaClient(): AppPrismaClient {
           ownerId: data.ownerId,
           name: data.name,
           description: data.description,
+          playbackPermission: data.playbackPermission ?? 'EVERYONE',
           createdAt: now,
           updatedAt: now,
         };

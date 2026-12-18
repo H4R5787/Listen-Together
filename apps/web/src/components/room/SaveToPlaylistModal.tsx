@@ -110,16 +110,16 @@ export function SaveToPlaylistModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Save to Profile Playlist"
     >
-      <div className="glass-elevated w-full max-w-md rounded-2xl p-6 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+      <div className="glass-elevated w-full max-w-md rounded-2xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto overflow-x-hidden min-w-0">
+        <div className="flex items-start justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <BookmarkPlus className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-white">Save to Profile Playlist</h2>
               <p className="text-xs text-zinc-400 truncate">
                 {contextLabel ||
@@ -140,19 +140,19 @@ export function SaveToPlaylistModal({
         </div>
 
         {error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 break-words min-w-0">
             {error}
           </div>
         )}
 
         {notice && (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-            <Check className="h-3.5 w-3.5 shrink-0" />
-            <span>{notice}</span>
+          <div className="flex items-start sm:items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 min-w-0">
+            <Check className="h-3.5 w-3.5 shrink-0 mt-0.5 sm:mt-0" />
+            <span className="min-w-0 break-words">{notice}</span>
           </div>
         )}
 
-        <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+        <div className="space-y-2 max-h-52 overflow-y-auto overflow-x-hidden pr-0.5 sm:pr-1">
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-6 text-xs text-zinc-400">
               <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
@@ -169,9 +169,9 @@ export function SaveToPlaylistModal({
                 type="button"
                 disabled={Boolean(savingId) || creating}
                 onClick={() => void handleSaveToExisting(pl.id)}
-                className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3.5 py-2.5 text-left transition disabled:opacity-50"
+                className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.07] hover:border-emerald-500/40 px-3.5 py-2.5 text-left transition disabled:opacity-50 min-w-0"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-white">{pl.name}</div>
                   <div className="text-[11px] text-zinc-400">
                     {pl.trackCount} {pl.trackCount === 1 ? 'track' : 'tracks'}
@@ -185,11 +185,11 @@ export function SaveToPlaylistModal({
           )}
         </div>
 
-        <form onSubmit={handleCreateAndSave} className="border-t border-white/[0.08] pt-4 space-y-2.5">
+        <form onSubmit={handleCreateAndSave} className="border-t border-white/[0.08] pt-4 space-y-2.5 min-w-0">
           <label htmlFor="modal-new-playlist-name" className="block text-xs font-medium text-zinc-300">
             Or create a new playlist
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row gap-2 min-w-0">
             <input
               id="modal-new-playlist-name"
               type="text"
@@ -197,14 +197,14 @@ export function SaveToPlaylistModal({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="e.g., Late Night Favorites"
-              className="flex-1 rounded-xl border border-white/[0.1] bg-obsidian-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+              className="flex-1 min-w-0 rounded-xl border border-white/[0.1] bg-obsidian-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
             />
             <button
               type="submit"
               disabled={!newName.trim() || creating || Boolean(savingId)}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-50 shrink-0 whitespace-nowrap"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5 shrink-0" />
               <span>{creating ? 'Creating...' : 'Create & Save'}</span>
             </button>
           </div>

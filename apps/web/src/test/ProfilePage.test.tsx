@@ -19,26 +19,53 @@ const mockSuggestMusicKeywords = vi.fn();
 const mockResolveMusicUrl = vi.fn();
 const mockUploadPlaylistMedia = vi.fn();
 const mockGetMusicStatus = vi.fn();
+const mockCreateRoom = vi.fn();
+const mockExchangeFirebaseSession = vi.fn();
 
-vi.mock('../lib/api', () => ({
-  api: {
-    listPlaylists: (...args: unknown[]) => mockListPlaylists(...args),
-    createPlaylist: (...args: unknown[]) => mockCreatePlaylist(...args),
-    updatePlaylist: (...args: unknown[]) => mockUpdatePlaylist(...args),
-    deletePlaylist: (...args: unknown[]) => mockDeletePlaylist(...args),
-    addTrackToPlaylist: (...args: unknown[]) => mockAddTrackToPlaylist(...args),
-    addTracksToPlaylist: (...args: unknown[]) => mockAddTracksToPlaylist(...args),
-    removeTrackFromPlaylist: (...args: unknown[]) => mockRemoveTrackFromPlaylist(...args),
-    searchMusic: (...args: unknown[]) => mockSearchMusic(...args),
-    suggestMusicKeywords: (...args: unknown[]) => mockSuggestMusicKeywords(...args),
-    resolveMusicUrl: (...args: unknown[]) => mockResolveMusicUrl(...args),
-    uploadPlaylistMedia: (...args: unknown[]) => mockUploadPlaylistMedia(...args),
-    getMusicStatus: (...args: unknown[]) => mockGetMusicStatus(...args),
-  },
-}));
+let mockCurrentUser: {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  getIdToken: () => Promise<string>;
+} | null = null;
+
+vi.mock('../lib/api', () => {
+  class MockApiError extends Error {
+    status: number;
+    code: string;
+    constructor(status: number, code: string, message: string) {
+      super(message);
+      this.status = status;
+      this.code = code;
+    }
+  }
+  return {
+    ApiError: MockApiError,
+    api: {
+      listPlaylists: (...args: unknown[]) => mockListPlaylists(...args),
+      createPlaylist: (...args: unknown[]) => mockCreatePlaylist(...args),
+      updatePlaylist: (...args: unknown[]) => mockUpdatePlaylist(...args),
+      deletePlaylist: (...args: unknown[]) => mockDeletePlaylist(...args),
+      addTrackToPlaylist: (...args: unknown[]) => mockAddTrackToPlaylist(...args),
+      addTracksToPlaylist: (...args: unknown[]) => mockAddTracksToPlaylist(...args),
+      removeTrackFromPlaylist: (...args: unknown[]) => mockRemoveTrackFromPlaylist(...args),
+      searchMusic: (...args: unknown[]) => mockSearchMusic(...args),
+      suggestMusicKeywords: (...args: unknown[]) => mockSuggestMusicKeywords(...args),
+      resolveMusicUrl: (...args: unknown[]) => mockResolveMusicUrl(...args),
+      uploadPlaylistMedia: (...args: unknown[]) => mockUploadPlaylistMedia(...args),
+      getMusicStatus: (...args: unknown[]) => mockGetMusicStatus(...args),
+      createRoom: (...args: unknown[]) => mockCreateRoom(...args),
+      exchangeFirebaseSession: (...args: unknown[]) => mockExchangeFirebaseSession(...args),
+    },
+  };
+});
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: null },
+  auth: {
+    get currentUser() {
+      return mockCurrentUser;
+    },
+  },
   signOutFirebase: vi.fn().mockResolvedValue(undefined),
   subscribeToFirebaseAuth: () => () => undefined,
 }));
@@ -61,6 +88,7 @@ const SAMPLE_ROOM: RoomDTO = {
 describe('Profile Playlists & Guest Isolation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockCurrentUser = null;
     useAuthStore.getState().clearSession();
     useFirebaseAuthStore.getState().setFirebaseUser(null);
     mockSuggestMusicKeywords.mockResolvedValue({ suggestions: [] });
@@ -119,6 +147,7 @@ describe('Profile Playlists & Guest Isolation', () => {
       ownerId: 'acc-1',
       name: 'Morning Focus',
       description: 'Calm instrumentals',
+      playbackPermission: 'EVERYONE',
       trackCount: 0,
       tracks: [],
       createdAt: new Date().toISOString(),
@@ -293,6 +322,7 @@ describe('Profile Playlists & Guest Isolation', () => {
       ownerId: 'acc-2',
       name: 'Roadtrip Jams',
       description: null,
+      playbackPermission: 'EVERYONE',
       trackCount: 1,
       tracks: [
         {
@@ -395,5 +425,250 @@ describe('Profile Playlists & Guest Isolation', () => {
     });
     expect(await screen.findByText('roadtrip-song')).toBeInTheDocument();
     expect(screen.getByText('MP3')).toBeInTheDocument();
+  });
+
+  it('recovers backend session on 401, toggles Host Only permissions, and launches synced HOST_ONLY rooms', async () => {
+    const { ApiError } = await import('../lib/api');
+
+    mockCurrentUser = {
+      uid: 'fb-uid-sync',
+      email: 'sync@example.com',
+      emailVerified: true,
+      getIdToken: async () => 'fresh-id-token',
+    };
+
+    useAuthStore.getState().setSession(
+      {
+        id: 'acc-sync',
+        displayName: 'Harsh',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: new Date().toISOString(),
+      },
+      'stale-token',
+    );
+    useFirebaseAuthStore.getState().setFirebaseUser({
+      uid: 'fb-uid-sync',
+      email: 'sync@example.com',
+    });
+
+    const playlistWithTrack: SavedPlaylistDTO = {
+      id: 'pl-sync-1',
+      ownerId: 'acc-sync',
+      name: 'Sync Party Mix',
+      description: null,
+      playbackPermission: 'EVERYONE',
+      trackCount: 1,
+      tracks: [
+        {
+          id: 'item-sync-1',
+          playlistId: 'pl-sync-1',
+          position: 1,
+          addedAt: new Date().toISOString(),
+          track: {
+            id: 'tr-sync-1',
+            provider: 'YOUTUBE',
+            providerTrackId: 'dQw4w9WgXcQ',
+            title: 'Sync Anthem',
+            artist: 'Artist',
+            artworkUrl: null,
+            durationMs: 210_000,
+            isEmbeddable: true,
+          },
+        },
+      ],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    mockExchangeFirebaseSession.mockResolvedValue({
+      user: {
+        id: 'acc-sync',
+        displayName: 'Harsh',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: new Date().toISOString(),
+      },
+      token: 'refreshed-jwt',
+    });
+    mockListPlaylists
+      .mockRejectedValueOnce(new ApiError(401, 'UNAUTHORIZED', 'Expired token'))
+      .mockResolvedValueOnce({ playlists: [playlistWithTrack] });
+
+    mockUpdatePlaylist.mockResolvedValue({
+      playlist: { ...playlistWithTrack, playbackPermission: 'HOST_ONLY' },
+      syncedRoomCount: 1,
+    });
+    mockCreateRoom.mockResolvedValue({
+      room: { ...SAMPLE_ROOM, id: 'room-from-pl', sourcePlaylistId: 'pl-sync-1', queueMode: 'HOST_ONLY' },
+      inviteLink: 'http://localhost:3000/join/ABCDE-FGHIJ',
+    });
+
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Sync Party Mix' })).toBeInTheDocument();
+
+    const permGroup = screen.getByRole('group', { name: /Playlist playback permissions/i });
+    const hostOnlyBtn = permGroup.querySelector('button:nth-child(2)') as HTMLButtonElement;
+    fireEvent.click(hostOnlyBtn);
+
+    await waitFor(() => {
+      expect(mockUpdatePlaylist).toHaveBeenCalledWith('pl-sync-1', {
+        playbackPermission: 'HOST_ONLY',
+      });
+    });
+
+    expect(
+      await screen.findByText(/synced 1 active room/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Play in New Room/i }));
+    await waitFor(() => {
+      expect(mockCreateRoom).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queueMode: 'HOST_ONLY',
+          allowParticipantControl: false,
+          allowParticipantQueue: false,
+          sourcePlaylistId: 'pl-sync-1',
+        }),
+      );
+    });
+  });
+
+  it('keeps playlist view stable when creating playlists and adding multiple songs with long titles', async () => {
+    useAuthStore.getState().setSession(
+      {
+        id: 'acc-multi',
+        displayName: 'Harsh',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: new Date().toISOString(),
+      },
+      'account-token',
+    );
+    useFirebaseAuthStore.getState().setFirebaseUser({
+      uid: 'fb-uid-multi',
+      email: 'multi@example.com',
+    });
+
+    const pl1: SavedPlaylistDTO = {
+      id: 'pl-m1',
+      ownerId: 'acc-multi',
+      name: 'First Mobile Mix With A Very Long Playlist Title For Narrow Screens',
+      description: 'Testing mobile overflow',
+      playbackPermission: 'EVERYONE',
+      trackCount: 0,
+      tracks: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const pl2: SavedPlaylistDTO = {
+      id: 'pl-m2',
+      ownerId: 'acc-multi',
+      name: 'Second Playlist',
+      description: null,
+      playbackPermission: 'EVERYONE',
+      trackCount: 0,
+      tracks: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+
+    const longTrack = {
+      provider: 'YOUTUBE' as const,
+      providerTrackId: 'vid-long-1',
+      title: 'SuperLongUnbrokenSongTitleWithoutSpacesForTestingMobileLineWrappingAndTruncation2026',
+      artist: 'VeryLongArtistChannelNameWithoutSpacesEither',
+      artworkUrl: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg',
+      durationMs: 195_000,
+      isEmbeddable: true,
+    };
+    const secondTrack = {
+      provider: 'YOUTUBE' as const,
+      providerTrackId: 'vid-2',
+      title: 'Midnight Study Session',
+      artist: 'Lofi Beats',
+      artworkUrl: 'https://i.ytimg.com/vi/9bZkp7q19f0/hqdefault.jpg',
+      durationMs: 215_000,
+      isEmbeddable: true,
+    };
+
+    mockListPlaylists.mockResolvedValue({ playlists: [pl1] });
+    mockCreatePlaylist.mockResolvedValue({ playlist: pl2 });
+    mockSearchMusic.mockResolvedValue({ results: [longTrack, secondTrack] });
+
+    const pl2WithOne: SavedPlaylistDTO = {
+      ...pl2,
+      trackCount: 1,
+      tracks: [
+        {
+          id: 'item-m1',
+          playlistId: 'pl-m2',
+          position: 1,
+          addedAt: new Date().toISOString(),
+          track: { id: 'tr-m1', ...longTrack },
+        },
+      ],
+    };
+    const pl2WithTwo: SavedPlaylistDTO = {
+      ...pl2,
+      trackCount: 2,
+      tracks: [
+        ...pl2WithOne.tracks,
+        {
+          id: 'item-m2',
+          playlistId: 'pl-m2',
+          position: 2,
+          addedAt: new Date().toISOString(),
+          track: { id: 'tr-m2', ...secondTrack },
+        },
+      ],
+    };
+
+    mockAddTrackToPlaylist
+      .mockResolvedValueOnce({ addedCount: 1, playlist: pl2WithOne })
+      .mockResolvedValueOnce({ addedCount: 1, playlist: pl2WithTwo });
+
+    render(
+      <MemoryRouter>
+        <ProfilePage />
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'First Mobile Mix With A Very Long Playlist Title For Narrow Screens',
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Playlist Name'), {
+      target: { value: 'Second Playlist' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Create Playlist/i }));
+
+    expect(await screen.findByLabelText(/Target:/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText(/Search music or paste a YouTube URL/i), {
+      target: { value: 'mobile test' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+
+    expect(await screen.findByText(longTrack.title)).toBeInTheDocument();
+    const addButtons = screen.getAllByRole('button', { name: /^Add$/i });
+    fireEvent.click(addButtons[0]!);
+    expect(
+      await screen.findByText(`Added "${longTrack.title}" to "Second Playlist".`),
+    ).toBeInTheDocument();
+
+    fireEvent.click(addButtons[1]!);
+    expect(
+      await screen.findByText(`Added "${secondTrack.title}" to "Second Playlist".`),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText(longTrack.title).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(secondTrack.title).length).toBeGreaterThanOrEqual(2);
   });
 });

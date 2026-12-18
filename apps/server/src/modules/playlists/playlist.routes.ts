@@ -12,8 +12,12 @@ import {
   requireRegisteredAccount,
 } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
+import { getIO } from '../../socket/socketRef.js';
 import { AppError } from '../../utils/errors.js';
 import { MAX_UPLOAD_BYTES, mediaService } from '../music/media.service.js';
+import { queueService } from '../queue/queue.service.js';
+import { roomService } from '../rooms/room.service.js';
+import { syncService } from '../sync/sync.service.js';
 import { playlistService } from './playlist.service.js';
 
 export const playlistRouter = Router();
@@ -111,7 +115,38 @@ playlistRouter.patch(
         params.data.playlistId,
         req.body,
       );
-      res.json({ playlist });
+
+      let syncedRoomCount = 0;
+      if (req.body.playbackPermission !== undefined) {
+        const syncedRooms = await roomService.syncPlaylistPermissionToActiveRooms(
+          playlist.id,
+          req.user!.sub,
+          playlist.playbackPermission,
+        );
+        syncedRoomCount = syncedRooms.length;
+
+        const io = getIO();
+        for (const room of syncedRooms) {
+          const reorderedQueue = await queueService.rebalanceQueueForMode(
+            room.id,
+            room.queueMode,
+          );
+          const voteSkip =
+            room.queueMode === 'HOST_ONLY'
+              ? await syncService.clearVoteSkipForRoom(room.id)
+              : null;
+
+          if (io) {
+            io.to(room.id).emit('room:settingsUpdated', { room });
+            io.to(room.id).emit('queue:updated', { roomId: room.id, queue: reorderedQueue });
+            if (voteSkip) {
+              io.to(room.id).emit('queue:voteUpdated', { roomId: room.id, voteSkip });
+            }
+          }
+        }
+      }
+
+      res.json({ playlist, syncedRoomCount });
     } catch (err) {
       next(err);
     }

@@ -1,4 +1,5 @@
 import type {
+  PlaylistPlaybackPermission,
   RoomDTO,
   RoomParticipantDTO,
   RoomPrivacy,
@@ -7,6 +8,7 @@ import type {
 import { env } from '../../config/env.js';
 import { prisma } from '../../db/prisma.js';
 import { AppError } from '../../utils/errors.js';
+import { playlistService } from '../playlists/playlist.service.js';
 import { normalizeInviteCode, roomRepository } from './room.repository.js';
 
 export class RoomService {
@@ -46,24 +48,70 @@ export class RoomService {
       maxParticipants?: number;
       allowParticipantControl: boolean;
       allowParticipantQueue: boolean;
+      sourcePlaylistId?: string | null;
     },
   ): Promise<{ room: RoomDTO; inviteLink: string }> {
-    const isHostOnly = input.queueMode === 'HOST_ONLY';
+    const sourcePlaylistId = input.sourcePlaylistId ?? null;
+    let effectiveQueueMode = input.queueMode;
+    let effectiveAllowControl = input.allowParticipantControl;
+    let effectiveAllowQueue = input.allowParticipantQueue;
+
+    if (sourcePlaylistId) {
+      const playlist = await playlistService.getOwnedPlaylist(ownerId, sourcePlaylistId);
+      if (playlist.playbackPermission === 'HOST_ONLY') {
+        effectiveQueueMode = 'HOST_ONLY';
+        effectiveAllowControl = false;
+        effectiveAllowQueue = false;
+      }
+    }
+
+    const isHostOnly = effectiveQueueMode === 'HOST_ONLY';
     const room = await roomRepository.createRoom({
       name: input.name,
       ownerId,
+      sourcePlaylistId,
       privacy: input.privacy,
-      queueMode: input.queueMode,
+      queueMode: effectiveQueueMode,
       voteSkipThreshold: input.voteSkipThreshold,
       maxParticipants: input.maxParticipants ?? 10,
-      allowParticipantControl: isHostOnly ? false : input.allowParticipantControl,
-      allowParticipantQueue: isHostOnly ? false : input.allowParticipantQueue,
+      allowParticipantControl: isHostOnly ? false : effectiveAllowControl,
+      allowParticipantQueue: isHostOnly ? false : effectiveAllowQueue,
     });
 
     return {
       room,
       inviteLink: this.buildInviteLink(room.inviteCode),
     };
+  }
+
+  async syncPlaylistPermissionToActiveRooms(
+    playlistId: string,
+    ownerId: string,
+    playbackPermission: PlaylistPlaybackPermission,
+  ): Promise<RoomDTO[]> {
+    const activeRooms = await roomRepository.findActiveRoomsBySourcePlaylist(playlistId, ownerId);
+    if (activeRooms.length === 0) return [];
+
+    const updatedRooms: RoomDTO[] = [];
+    for (const room of activeRooms) {
+      const nextSettings =
+        playbackPermission === 'HOST_ONLY'
+          ? {
+              queueMode: 'HOST_ONLY' as QueueMode,
+              allowParticipantControl: false,
+              allowParticipantQueue: false,
+            }
+          : {
+              queueMode: (room.queueMode === 'HOST_ONLY' ? 'FCFS' : room.queueMode) as QueueMode,
+              allowParticipantControl: true,
+              allowParticipantQueue: true,
+            };
+
+      const updated = await roomRepository.updateSettings(room.id, nextSettings);
+      updatedRooms.push(updated);
+    }
+
+    return updatedRooms;
   }
 
   private async assertRoomCapacity(room: RoomDTO, userId: string): Promise<void> {

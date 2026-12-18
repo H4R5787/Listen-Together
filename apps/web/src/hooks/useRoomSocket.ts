@@ -102,6 +102,16 @@ export function useRoomSocket(roomId: string | undefined) {
 
     sock.on('room:settingsUpdated', (payload) => {
       setRoom(payload.room);
+      if (payload.room.queueMode === 'HOST_ONLY') {
+        const currentVoteSkip = useRoomStore.getState().voteSkip;
+        if (currentVoteSkip && (currentVoteSkip.voteCount > 0 || currentVoteSkip.voterIds.length > 0)) {
+          setVoteSkip({
+            ...currentVoteSkip,
+            voterIds: [],
+            voteCount: 0,
+          });
+        }
+      }
     });
 
     sock.on('room:closed', (payload) => {

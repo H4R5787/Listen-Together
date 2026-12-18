@@ -160,6 +160,11 @@ export function PlaybackControls({
                 {uploadExt}
               </span>
             )}
+            {isHostOnlyMode && (
+              <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                Host Only
+              </span>
+            )}
           </div>
           <div className="truncate text-xs sm:text-sm text-zinc-400">
             {track ? track.artist : 'Add or upload a song from the queue panel'}
@@ -178,19 +183,26 @@ export function PlaybackControls({
           disabled={!track || !canControl || durationMs <= 0}
           value={Math.min(effectivePosMs, Math.max(durationMs, 1000))}
           onMouseDown={() => {
+            if (!canControl) return;
             setIsDragging(true);
             setDragPosMs(displayPosMs);
           }}
           onTouchStart={() => {
+            if (!canControl) return;
             setIsDragging(true);
             setDragPosMs(displayPosMs);
           }}
-          onChange={(e) => setDragPosMs(Number(e.target.value))}
+          onChange={(e) => {
+            if (!canControl) return;
+            setDragPosMs(Number(e.target.value));
+          }}
           onMouseUp={(e) => {
+            if (!canControl) return;
             setIsDragging(false);
             onSeek(Number((e.target as HTMLInputElement).value));
           }}
           onTouchEnd={() => {
+            if (!canControl) return;
             setIsDragging(false);
             onSeek(dragPosMs);
           }}
