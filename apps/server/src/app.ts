@@ -32,14 +32,13 @@ export function createApp(redisCmd?: Redis): express.Express {
     helmet({
       contentSecurityPolicy: false,
       crossOriginEmbedderPolicy: false,
-      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       crossOriginResourcePolicy: { policy: 'cross-origin' },
     }),
   );
 
   app.use(
     cors({
-      origin: process.env.CLIENT_ORIGIN ? env.CORS_ORIGINS : true,
+      origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : true,
       credentials: true,
     }),
   );

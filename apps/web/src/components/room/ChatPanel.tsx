@@ -128,14 +128,14 @@ export function ChatPanel({
 
   return (
     <div className="glass-surface rounded-2xl flex flex-col flex-1 min-h-[280px] overflow-hidden">
-      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
+        <div className="flex items-center gap-2 shrink-0">
           <MessageCircle className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-white">Room Chat</h2>
+          <h2 className="text-sm font-semibold text-white whitespace-nowrap">Room Chat</h2>
         </div>
 
         {/* Reaction Quick Bar */}
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 sm:gap-1 flex-wrap">
           {ALLOWED_REACTIONS.map((emoji) => (
             <button
               key={emoji}
@@ -260,7 +260,7 @@ export function ChatPanel({
               No stickers found. Try another keyword.
             </p>
           ) : (
-            <div className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
               {stickers.map((sticker) => (
                 <button
                   key={sticker.id}
@@ -310,7 +310,7 @@ export function ChatPanel({
           </div>
         )}
 
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           {onSendSticker && (
             <button
               type="button"
@@ -318,7 +318,7 @@ export function ChatPanel({
               aria-label="Send sticker"
               aria-expanded={stickerOpen}
               title="Send GIPHY sticker"
-              className={`inline-flex items-center justify-center rounded-xl border px-2.5 py-2 transition ${
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition ${
                 stickerOpen
                   ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
                   : 'border-white/[0.1] bg-obsidian-950/90 text-zinc-300 hover:text-white hover:bg-white/[0.08]'
@@ -334,19 +334,19 @@ export function ChatPanel({
             onChange={(e) => setText(e.target.value)}
             placeholder={
               suggestMode
-                ? 'Type song name or YouTube link to suggest...'
+                ? 'Type song name or YouTube link...'
                 : isHostOnlyMode && !isHost
                   ? 'Chat or suggest a song...'
                   : 'Message the room...'
             }
             aria-label="Chat message"
-            className="flex-1 rounded-xl bg-obsidian-950/90 border border-white/[0.1] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
+            className="flex-1 min-w-0 rounded-xl bg-obsidian-950/90 border border-white/[0.1] px-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/60"
           />
           <button
             type="submit"
             disabled={!text.trim() || sending}
             aria-label="Send message"
-            className="inline-flex items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-zinc-950 transition disabled:opacity-40"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition disabled:opacity-40"
           >
             <Send className="h-4 w-4" />
           </button>

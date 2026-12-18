@@ -203,15 +203,15 @@ export function PlaybackControls({
       </div>
 
       {/* Transport & Social Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 sm:gap-2">
           <button
             type="button"
             disabled={!track || !canControl}
             onClick={() => (onPrevious ? onPrevious() : onSeek(0))}
             aria-label="Back"
             title={canControl ? 'Previous track' : 'Host-only playback control'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <SkipBack className="h-4 w-4" />
           </button>
@@ -222,7 +222,7 @@ export function PlaybackControls({
             onClick={() => (onReplay ? onReplay() : onSeek(0))}
             aria-label="Replay"
             title={canControl ? 'Replay from start' : 'Host-only playback control'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <RotateCcw className="h-4 w-4" />
           </button>
@@ -233,7 +233,7 @@ export function PlaybackControls({
             onClick={() => onSeek(Math.max(0, effectivePosMs - 10_000))}
             aria-label="Rewind 10 seconds"
             title={canControl ? 'Back 10s' : 'Host-only playback control'}
-            className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex h-10 sm:h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <Rewind className="h-3.5 w-3.5" />
             <span>10s</span>
@@ -245,7 +245,7 @@ export function PlaybackControls({
             onClick={() => (playback?.isPlaying ? onPause() : onPlay())}
             aria-label={playback?.isPlaying ? 'Pause' : 'Play'}
             title={canControl ? (playback?.isPlaying ? 'Pause' : 'Play') : 'Host-only playback control'}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/15"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition disabled:opacity-40 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/15 shrink-0"
           >
             {playback?.isPlaying ? (
               <Pause className="h-5 w-5 fill-current" />
@@ -266,7 +266,7 @@ export function PlaybackControls({
             }}
             aria-label="Fast forward 10 seconds"
             title={canControl ? 'Forward 10s' : 'Host-only playback control'}
-            className="inline-flex h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex h-10 sm:h-9 items-center gap-1 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 text-[11px] font-medium text-zinc-200 hover:text-white transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <span>10s</span>
             <FastForward className="h-3.5 w-3.5" />
@@ -278,17 +278,19 @@ export function PlaybackControls({
             onClick={onSkip}
             aria-label="Skip track"
             title={canSkip ? 'Skip to next track' : 'Host-only skip control'}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-3 text-xs font-medium text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex h-10 sm:h-9 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] px-3 text-xs font-medium text-white transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <SkipForward className="h-4 w-4" />
             <span>Skip</span>
           </button>
+        </div>
 
-          {track && canVoteSkip && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+          {track && canVoteSkip ? (
             <button
               type="button"
               onClick={onVoteSkip}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition whitespace-nowrap ${
                 hasVoted
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
                   : 'border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200'
@@ -300,32 +302,34 @@ export function PlaybackControls({
                 Vote Skip ({voteSkip?.voteCount ?? 0}/{voteSkip?.requiredVotes ?? 1})
               </span>
             </button>
+          ) : (
+            <div />
           )}
-        </div>
 
-        {/* Local Volume */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={muted ? 'Unmute' : 'Mute'}
-            className="p-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] transition"
-          >
-            {muted || volume === 0 ? (
-              <VolumeX className="h-4 w-4" />
-            ) : (
-              <Volume2 className="h-4 w-4" />
-            )}
-          </button>
-          <input
-            type="range"
-            aria-label="Local volume"
-            min={0}
-            max={100}
-            value={muted ? 0 : volume}
-            onChange={(e) => handleVolumeChange(Number(e.target.value))}
-            className="w-20 sm:w-24 accent-emerald-500"
-          />
+          {/* Local Volume */}
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end min-w-[140px]">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={muted ? 'Unmute' : 'Mute'}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06] transition shrink-0"
+            >
+              {muted || volume === 0 ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </button>
+            <input
+              type="range"
+              aria-label="Local volume"
+              min={0}
+              max={100}
+              value={muted ? 0 : volume}
+              onChange={(e) => handleVolumeChange(Number(e.target.value))}
+              className="w-full max-w-[140px] sm:w-24 accent-emerald-500"
+            />
+          </div>
         </div>
       </div>
 

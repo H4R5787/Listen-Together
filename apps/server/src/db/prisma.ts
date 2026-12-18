@@ -762,7 +762,7 @@ async function initPrismaClient(): Promise<AppPrismaClient | null> {
     return null;
   }
 
-  const reachable = await probeUrlTcp(env.DATABASE_URL, 5432);
+  const reachable = await probeUrlTcp(env.DATABASE_URL, 5432, 2000);
   if (!reachable) {
     logger.info('[AI Studio] PostgreSQL server not reachable — using in-memory data store');
     return null;

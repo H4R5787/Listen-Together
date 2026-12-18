@@ -45,7 +45,7 @@ export class QueueService {
     }
 
     if (trackInput.provider === 'UPLOAD') {
-      mediaService.assertMediaBelongsToRoom(roomId, trackInput.providerTrackId);
+      await mediaService.assertCanAddMediaToRoom(roomId, userId, trackInput.providerTrackId);
     }
 
     const track = await musicService.upsertTrack(trackInput);

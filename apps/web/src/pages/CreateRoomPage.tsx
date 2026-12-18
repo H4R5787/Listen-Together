@@ -113,8 +113,8 @@ export function CreateRoomPage() {
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
       <Navbar />
 
-      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-10 sm:px-6">
-        <div className="glass-surface rounded-3xl p-6 sm:p-8">
+      <main className="flex-1 mx-auto w-full max-w-2xl px-4 py-6 sm:py-10 sm:px-6">
+        <div className="glass-surface rounded-3xl p-5 sm:p-8">
           <div className="flex items-center gap-3">
             <div className="h-10 w-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Radio className="h-5 w-5" />
@@ -165,7 +165,7 @@ export function CreateRoomPage() {
             {/* Privacy */}
             <div>
               <span className="block text-xs font-medium text-zinc-300 mb-2">Room Privacy</span>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setPrivacy('PRIVATE')}
@@ -206,12 +206,12 @@ export function CreateRoomPage() {
 
             {/* Room Capacity */}
             <div>
-              <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 mb-2">
                 <label
                   htmlFor="create-max-participants"
                   className="flex items-center gap-1.5 text-xs font-medium text-zinc-300"
                 >
-                  <Users className="h-3.5 w-3.5 text-emerald-400" />
+                  <Users className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                   <span>Max People in Room</span>
                 </label>
                 <span className="text-[11px] text-zinc-400">
@@ -235,7 +235,7 @@ export function CreateRoomPage() {
                   </button>
                 ))}
 
-                <div className="flex items-center gap-2 ml-auto">
+                <div className="flex items-center gap-2 sm:ml-auto">
                   <span className="text-xs text-zinc-400">Custom:</span>
                   <input
                     id="create-max-participants"

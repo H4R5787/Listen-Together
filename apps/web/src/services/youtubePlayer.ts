@@ -127,6 +127,8 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
   private currentVideoId: string | null = null;
   private pendingLoad: { videoId: string; startSeconds: number; autoPlay: boolean } | null = null;
   private autoplayTimer: number | null = null;
+  private desiredPlaying = false;
+  private transitionGraceUntilMs = 0;
   private destroyed = false;
 
   constructor(
@@ -170,13 +172,18 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
           onStateChange: (event) => {
             if (this.destroyed) return;
             const status = mapYTState(event.data);
-            if (status === 'PLAYING' || status === 'BUFFERING') {
+            if (status === 'PLAYING' || status === 'ENDED') {
+              this.transitionGraceUntilMs = 0;
+              this.clearAutoplayTimer();
+            } else if (status === 'BUFFERING') {
               this.clearAutoplayTimer();
             }
             this.callbacks.onStateChange?.(status);
           },
           onError: (event) => {
             if (this.destroyed) return;
+            this.transitionGraceUntilMs = 0;
+            this.desiredPlaying = false;
             this.clearAutoplayTimer();
             this.callbacks.onError?.(event.data, mapYouTubeError(event.data));
           },
@@ -187,33 +194,58 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
     }
   }
 
+  private getRawStatus(): PlayerPlaybackStatus {
+    if (!this.ready || !this.player) return 'UNSTARTED';
+    try {
+      return mapYTState(this.player.getPlayerState());
+    } catch {
+      return 'UNSTARTED';
+    }
+  }
+
   loadTrack(providerTrackId: string, startSeconds: number, autoPlay: boolean): void {
+    const target = Math.max(0, startSeconds);
+    this.desiredPlaying = autoPlay;
+
     if (!this.ready || !this.player) {
-      this.pendingLoad = { videoId: providerTrackId, startSeconds, autoPlay };
+      this.pendingLoad = { videoId: providerTrackId, startSeconds: target, autoPlay };
+      this.transitionGraceUntilMs = autoPlay ? Date.now() + 3000 : 0;
       return;
     }
 
     this.currentVideoId = providerTrackId;
     if (autoPlay) {
-      this.player.loadVideoById({ videoId: providerTrackId, startSeconds: Math.max(0, startSeconds) });
+      this.transitionGraceUntilMs = Date.now() + 3800;
+      this.player.loadVideoById({ videoId: providerTrackId, startSeconds: target });
       this.scheduleAutoplayCheck();
     } else {
-      this.player.cueVideoById({ videoId: providerTrackId, startSeconds: Math.max(0, startSeconds) });
+      this.transitionGraceUntilMs = 0;
+      this.clearAutoplayTimer();
+      this.player.cueVideoById({ videoId: providerTrackId, startSeconds: target });
     }
   }
 
   play(): void {
+    this.desiredPlaying = true;
     if (!this.ready || !this.player) {
       if (this.pendingLoad) {
         this.pendingLoad.autoPlay = true;
       }
+      this.transitionGraceUntilMs = Date.now() + 2500;
       return;
     }
+    const raw = this.getRawStatus();
+    if (raw === 'PLAYING') {
+      return;
+    }
+    this.transitionGraceUntilMs = Math.max(this.transitionGraceUntilMs, Date.now() + 2000);
     this.player.playVideo();
     this.scheduleAutoplayCheck();
   }
 
   pause(): void {
+    this.desiredPlaying = false;
+    this.transitionGraceUntilMs = 0;
     this.clearAutoplayTimer();
     if (!this.ready || !this.player) {
       if (this.pendingLoad) {
@@ -221,17 +253,27 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
       }
       return;
     }
-    this.player.pauseVideo();
+    const raw = this.getRawStatus();
+    if (raw !== 'PAUSED' && raw !== 'CUED' && raw !== 'UNSTARTED') {
+      this.player.pauseVideo();
+    }
   }
 
   seekTo(seconds: number): void {
+    const target = Math.max(0, seconds);
     if (!this.ready || !this.player || !this.currentVideoId) {
       if (this.pendingLoad) {
-        this.pendingLoad.startSeconds = Math.max(0, seconds);
+        this.pendingLoad.startSeconds = target;
       }
       return;
     }
-    this.player.seekTo(Math.max(0, seconds), true);
+    if (Math.abs(this.getCurrentTimeSeconds() - target) < 0.45) {
+      return;
+    }
+    if (this.desiredPlaying) {
+      this.transitionGraceUntilMs = Math.max(this.transitionGraceUntilMs, Date.now() + 1800);
+    }
+    this.player.seekTo(target, true);
   }
 
   getCurrentTimeSeconds(): number {
@@ -286,16 +328,21 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
   }
 
   getStatus(): PlayerPlaybackStatus {
-    if (!this.ready || !this.player) return 'UNSTARTED';
-    try {
-      return mapYTState(this.player.getPlayerState());
-    } catch {
-      return 'UNSTARTED';
+    const raw = this.getRawStatus();
+    if (
+      this.desiredPlaying &&
+      Date.now() < this.transitionGraceUntilMs &&
+      (raw === 'UNSTARTED' || raw === 'CUED' || raw === 'PAUSED')
+    ) {
+      return 'BUFFERING';
     }
+    return raw;
   }
 
   destroy(): void {
     this.destroyed = true;
+    this.desiredPlaying = false;
+    this.transitionGraceUntilMs = 0;
     this.clearAutoplayTimer();
     if (this.player) {
       try {
@@ -310,11 +357,12 @@ export class YouTubePlayerAdapter implements PlayerAdapter {
   private scheduleAutoplayCheck(): void {
     this.clearAutoplayTimer();
     this.autoplayTimer = window.setTimeout(() => {
-      const status = this.getStatus();
+      if (this.destroyed || !this.desiredPlaying) return;
+      const status = this.getRawStatus();
       if (status === 'UNSTARTED' || status === 'CUED' || status === 'PAUSED') {
         this.callbacks.onAutoplayBlocked?.();
       }
-    }, 1100);
+    }, 4200);
   }
 
   private clearAutoplayTimer(): void {

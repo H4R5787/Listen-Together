@@ -40,6 +40,7 @@ import { useFirebaseAuthStore } from '../stores/firebaseAuthStore';
 import { useRoomStore } from '../stores/roomStore';
 
 type MobileTab = 'player' | 'queue' | 'social';
+type TabletSideTab = 'queue' | 'social';
 
 export function ListeningRoomPage() {
   const { roomId } = useParams<{ roomId: string }>();
@@ -83,6 +84,7 @@ export function ListeningRoomPage() {
   const [joiningGate, setJoiningGate] = useState(false);
 
   const [mobileTab, setMobileTab] = useState<MobileTab>('player');
+  const [tabletSideTab, setTabletSideTab] = useState<TabletSideTab>('queue');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
@@ -163,17 +165,64 @@ export function ListeningRoomPage() {
   } = useRoomSocket(socketReady ? roomId : undefined);
 
   useEffect(() => {
-    if (!socketReady || connectionStatus !== 'connected' || !initialTracksRef.current?.length) {
+    if (
+      !roomId ||
+      !room ||
+      !socketReady ||
+      connectionStatus !== 'connected' ||
+      !initialTracksRef.current?.length
+    ) {
       return;
     }
+
     const tracksToQueue = initialTracksRef.current;
     initialTracksRef.current = null;
+
+    // Clear history state immediately so browser refresh/reload never re-seeds initialTracks
+    if (location.state) {
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+
+    const seedKey = `lt_room_seeded_${roomId}`;
+    let alreadySeeded = false;
+    try {
+      alreadySeeded = window.sessionStorage.getItem(seedKey) === '1';
+    } catch {
+      alreadySeeded = false;
+    }
+
+    const roomHasTracks =
+      Boolean(playback?.currentTrack) || queue.length > 0 || playedTracks.length > 0;
+
+    if (alreadySeeded || roomHasTracks) {
+      return;
+    }
+
+    try {
+      window.sessionStorage.setItem(seedKey, '1');
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+
     void (async () => {
       for (const track of tracksToQueue) {
         await addTrack(track);
       }
     })();
-  }, [socketReady, connectionStatus, addTrack]);
+  }, [
+    roomId,
+    room,
+    socketReady,
+    connectionStatus,
+    playback?.currentTrack,
+    queue.length,
+    playedTracks.length,
+    location.pathname,
+    location.search,
+    location.state,
+    navigate,
+    addTrack,
+  ]);
 
   async function handleGateSubmit(e: FormEvent) {
     e.preventDefault();
@@ -365,35 +414,40 @@ export function ListeningRoomPage() {
   const canControl = canControlPlayback(role, room);
   const canSkip = canSkipDirectly(role, room);
   const voteSkipAllowed = canVoteSkip(role, room);
+  const totalRoomTracks = playedTracks.length + (playback?.currentTrack ? 1 : 0) + queue.length;
 
   return (
-    <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col pb-16 lg:pb-0">
+    <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col pb-20 md:pb-0">
       <FloatingReactionsOverlay />
       {/* Top Room Bar */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-obsidian-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
+      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-obsidian-950/90 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-[1440px] items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+            <div className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shrink-0">
               <Headphones className="h-4 w-4" />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 <h1 className="truncate text-sm sm:text-base font-semibold text-white">
                   {room.name}
                 </h1>
-                <span className="hidden sm:inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300">
+                <span className="hidden md:inline-flex rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-zinc-300 shrink-0">
                   {room.privacy === 'PRIVATE' ? 'Private' : 'Unlisted'}
                 </span>
                 {hostOnly && (
-                  <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
+                  <span className="hidden sm:inline-flex rounded-full border border-amber-500/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 shrink-0">
                     Host Only
                   </span>
                 )}
               </div>
               {participants.length > 0 && (
-                <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 truncate max-w-[240px] sm:max-w-[460px]">
+                <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 min-w-0">
                   <Users className="h-3 w-3 text-emerald-400 shrink-0" />
-                  <span className="truncate">
+                  <span className="sm:hidden truncate">
+                    {participants.length} {participants.length === 1 ? 'listener' : 'listeners'}
+                    {hostOnly ? ' · Host Only' : ''}
+                  </span>
+                  <span className="hidden sm:inline truncate">
                     {participants
                       .map((p) => (p.role === 'HOST' ? `${p.displayName} (Host)` : p.displayName))
                       .join(', ')}
@@ -403,7 +457,7 @@ export function ListeningRoomPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <SyncStatusBadge
               connectionStatus={connectionStatus}
               driftMs={driftMs}
@@ -415,9 +469,10 @@ export function ListeningRoomPage() {
             <button
               type="button"
               onClick={() => setInviteOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition"
+              aria-label="Invite friends"
+              className="inline-flex h-8 w-8 sm:h-auto sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 sm:px-3 sm:py-1.5 text-xs font-semibold text-zinc-950 transition whitespace-nowrap shrink-0"
             >
-              <UserPlus className="h-3.5 w-3.5" />
+              <UserPlus className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden sm:inline">Invite</span>
             </button>
 
@@ -425,7 +480,7 @@ export function ListeningRoomPage() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label="Room settings"
-              className="rounded-xl border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] p-2 text-zinc-300 hover:text-white transition"
+              className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] text-zinc-300 hover:text-white transition shrink-0"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -434,7 +489,7 @@ export function ListeningRoomPage() {
               type="button"
               onClick={() => setLeaveConfirmOpen(true)}
               aria-label="Leave room"
-              className="rounded-xl border border-white/[0.08] bg-white/[0.04] hover:bg-rose-500/15 hover:border-rose-500/30 p-2 text-zinc-300 hover:text-rose-300 transition"
+              className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] hover:bg-rose-500/15 hover:border-rose-500/30 text-zinc-300 hover:text-rose-300 transition shrink-0"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -444,13 +499,13 @@ export function ListeningRoomPage() {
 
       {/* Action Error Toast */}
       {actionError && (
-        <div className="mx-auto mt-3 w-full max-w-[1440px] px-4 sm:px-6">
+        <div className="mx-auto mt-3 w-full max-w-[1440px] px-3 sm:px-6">
           <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-            <span>{actionError}</span>
+            <span className="min-w-0 break-words">{actionError}</span>
             <button
               type="button"
               onClick={() => setActionError(null)}
-              className="text-rose-300 hover:text-white"
+              className="text-rose-300 hover:text-white shrink-0"
               aria-label="Dismiss error"
             >
               <X className="h-4 w-4" />
@@ -459,12 +514,16 @@ export function ListeningRoomPage() {
         </div>
       )}
 
-      {/* Main Responsive Workspace */}
-      <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 sm:p-6 grid gap-5 lg:grid-cols-12">
+      {/* Main Responsive Workspace:
+          - Phone (< md): single active tab + fixed bottom nav
+          - Tablet (md .. lg-1): 2-col split (Player left | Queue/Chat switcher right)
+          - Laptop (lg .. xl-1): 3 balanced cols (4 / 4 / 4)
+          - Desktop (xl+): 3 widescreen cols (5 / 4 / 3) */}
+      <main className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-5 lg:p-6 grid gap-4 lg:gap-5 md:grid-cols-12 items-start">
         {/* Left/Main: Player + Controls */}
         <section
-          className={`lg:col-span-7 xl:col-span-5 space-y-4 ${
-            mobileTab === 'player' ? 'block' : 'hidden lg:block'
+          className={`min-w-0 md:col-span-7 lg:col-span-4 xl:col-span-5 space-y-4 ${
+            mobileTab === 'player' ? 'block' : 'hidden md:block'
           }`}
         >
           <YouTubePlayerView
@@ -498,18 +557,18 @@ export function ListeningRoomPage() {
             onVoteSkip={emitVoteSkip}
           />
 
-          {(playedTracks.length > 0 || playback?.currentTrack || queue.length > 0) && (
+          {totalRoomTracks > 0 && (
             <div className="glass-surface rounded-2xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Songs in Room
                 </span>
-                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] font-mono text-zinc-300">
-                  {playedTracks.length + (playback?.currentTrack ? 1 : 0) + queue.length}
+                <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11px] font-mono tabular-nums text-zinc-300">
+                  {totalRoomTracks}
                 </span>
               </div>
 
-              <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5">
+              <div className="space-y-1.5 max-h-48 sm:max-h-60 overflow-y-auto pr-0.5">
                 {playedTracks.map((item) => {
                   const ext =
                     item.track.provider === 'UPLOAD'
@@ -553,46 +612,47 @@ export function ListeningRoomPage() {
                   );
                 })}
 
-                {playback?.currentTrack && (() => {
-                  const track = playback.currentTrack;
-                  const ext =
-                    track.provider === 'UPLOAD'
-                      ? (track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
-                      : null;
-                  const isVid = ext === 'MP4' || ext === 'WEBM';
-                  return (
-                    <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2">
-                      {track.artworkUrl ? (
-                        <img
-                          src={track.artworkUrl}
-                          alt={track.title}
-                          className="h-9 w-9 rounded-lg object-cover shrink-0"
-                        />
-                      ) : ext ? (
-                        <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
-                          {isVid ? <Film className="h-4 w-4" /> : <Music className="h-4 w-4" />}
-                        </div>
-                      ) : (
-                        <div className="h-9 w-9 rounded-lg bg-white/[0.06] shrink-0" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="truncate text-xs font-semibold text-white">
-                            {track.title}
-                          </span>
-                          {ext && (
-                            <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
-                              {ext}
+                {playback?.currentTrack &&
+                  (() => {
+                    const track = playback.currentTrack;
+                    const ext =
+                      track.provider === 'UPLOAD'
+                        ? (track.providerTrackId.split('.').pop()?.toUpperCase() ?? 'FILE')
+                        : null;
+                    const isVid = ext === 'MP4' || ext === 'WEBM';
+                    return (
+                      <div className="flex items-center gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2">
+                        {track.artworkUrl ? (
+                          <img
+                            src={track.artworkUrl}
+                            alt={track.title}
+                            className="h-9 w-9 rounded-lg object-cover shrink-0"
+                          />
+                        ) : ext ? (
+                          <div className="h-9 w-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 flex items-center justify-center shrink-0">
+                            {isVid ? <Film className="h-4 w-4" /> : <Music className="h-4 w-4" />}
+                          </div>
+                        ) : (
+                          <div className="h-9 w-9 rounded-lg bg-white/[0.06] shrink-0" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="truncate text-xs font-semibold text-white">
+                              {track.title}
                             </span>
-                          )}
-                        </div>
-                        <div className="truncate text-[11px] text-emerald-300">
-                          {track.artist} · {playback.isPlaying ? 'Now Playing' : 'Paused'}
+                            {ext && (
+                              <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                                {ext}
+                              </span>
+                            )}
+                          </div>
+                          <div className="truncate text-[11px] text-emerald-300">
+                            {track.artist} · {playback.isPlaying ? 'Now Playing' : 'Paused'}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
 
                 {queue.map((item, idx) => {
                   const ext =
@@ -644,83 +704,117 @@ export function ListeningRoomPage() {
           )}
         </section>
 
-        {/* Middle: Search & Queue */}
-        <section
-          className={`lg:col-span-5 xl:col-span-4 min-h-[520px] lg:h-[calc(100vh-120px)] flex-col ${
-            mobileTab === 'queue' ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
-          <SearchAndQueuePanel
-            room={room}
-            role={role}
-            currentUserId={user.id}
-            currentTrack={playback?.currentTrack}
-            isPlaying={playback?.isPlaying}
-            playedTracks={playedTracks}
-            queue={queue}
-            canUseAccountPlaylists={isRegisteredAccount}
-            onAddTrack={addTrack}
-            onSuggestTrack={handleSuggestTrack}
-            onRemoveItem={removeQueueItem}
-            onReorderItem={reorderQueueItem}
-          />
-        </section>
+        {/* Tablet Right Column Wrapper (md .. lg-1): groups switcher + active panel next to Player; dissolves on Phone & Laptop/Desktop */}
+        <div className="contents md:col-span-5 md:flex md:flex-col md:gap-3 md:h-[calc(100dvh-108px)] md:min-w-0 lg:contents">
+          {/* Tablet Segmented Switcher (visible only md .. lg-1) */}
+          <div className="hidden md:grid lg:hidden shrink-0 grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-obsidian-900 p-1">
+            <button
+              type="button"
+              onClick={() => setTabletSideTab('queue')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                tabletSideTab === 'queue'
+                  ? 'bg-white/[0.1] text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <ListMusic className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Queue ({queue.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTabletSideTab('social')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition ${
+                tabletSideTab === 'social'
+                  ? 'bg-white/[0.1] text-white'
+                  : 'text-zinc-400 hover:text-white'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Chat &amp; People ({participants.length})</span>
+            </button>
+          </div>
 
-        {/* Right: Participants & Chat */}
-        <section
-          className={`lg:col-span-12 xl:col-span-3 flex flex-col gap-4 lg:max-h-[calc(100vh-120px)] ${
-            mobileTab === 'social' ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
-          <ParticipantsPanel
-            participants={participants}
-            currentUserId={user.id}
-            maxParticipants={room.maxParticipants}
-          />
-          <ChatPanel
-            messages={messages}
-            currentUserId={user.id}
-            isHost={isHost}
-            isHostOnlyMode={hostOnly}
-            onSendMessage={sendChat}
-            onSendSticker={sendSticker}
-            onSendReaction={sendReaction}
-            onQueueSuggestedUrl={handleQueueSuggestedUrl}
-          />
-        </section>
+          {/* Middle: Search & Queue */}
+          <section
+            className={`min-w-0 h-[calc(100dvh-152px)] md:h-auto md:flex-1 md:min-h-0 lg:flex-none lg:col-span-4 xl:col-span-4 lg:h-[calc(100dvh-112px)] flex-col ${
+              mobileTab === 'queue' ? 'flex' : 'hidden'
+            } ${tabletSideTab === 'queue' ? 'md:flex' : 'md:hidden'} lg:flex`}
+          >
+            <SearchAndQueuePanel
+              room={room}
+              role={role}
+              currentUserId={user.id}
+              currentTrack={playback?.currentTrack}
+              isPlaying={playback?.isPlaying}
+              playedTracks={playedTracks}
+              queue={queue}
+              canUseAccountPlaylists={isRegisteredAccount}
+              onAddTrack={addTrack}
+              onSuggestTrack={handleSuggestTrack}
+              onRemoveItem={removeQueueItem}
+              onReorderItem={reorderQueueItem}
+            />
+          </section>
+
+          {/* Right: Participants & Chat */}
+          <section
+            className={`min-w-0 h-[calc(100dvh-152px)] md:h-auto md:flex-1 md:min-h-0 lg:flex-none lg:col-span-4 xl:col-span-3 lg:h-[calc(100dvh-112px)] flex-col gap-3 sm:gap-4 ${
+              mobileTab === 'social' ? 'flex' : 'hidden'
+            } ${tabletSideTab === 'social' ? 'md:flex' : 'md:hidden'} lg:flex`}
+          >
+            <ParticipantsPanel
+              participants={participants}
+              currentUserId={user.id}
+              maxParticipants={room.maxParticipants}
+            />
+            <ChatPanel
+              messages={messages}
+              currentUserId={user.id}
+              isHost={isHost}
+              isHostOnlyMode={hostOnly}
+              onSendMessage={sendChat}
+              onSendSticker={sendSticker}
+              onSendReaction={sendReaction}
+              onQueueSuggestedUrl={handleQueueSuggestedUrl}
+            />
+          </section>
+        </div>
       </main>
 
-      {/* Mobile Bottom Tab Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-white/[0.08] bg-obsidian-950/95 backdrop-blur-xl grid grid-cols-3">
+      {/* Mobile Bottom Tab Bar (< 768px) */}
+      <nav
+        aria-label="Room sections"
+        className="fixed bottom-0 inset-x-0 z-30 md:hidden border-t border-white/[0.08] bg-obsidian-950/95 backdrop-blur-xl grid grid-cols-3 pb-[env(safe-area-inset-bottom)]"
+      >
         <button
           type="button"
           onClick={() => setMobileTab('player')}
-          className={`flex flex-col items-center justify-center py-2.5 text-[11px] font-medium ${
-            mobileTab === 'player' ? 'text-emerald-400' : 'text-zinc-400'
+          className={`flex min-h-[54px] flex-col items-center justify-center py-2 text-[11px] font-medium transition ${
+            mobileTab === 'player' ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           <Radio className="h-4 w-4 mb-0.5" />
-          Player
+          <span>Player</span>
         </button>
         <button
           type="button"
           onClick={() => setMobileTab('queue')}
-          className={`flex flex-col items-center justify-center py-2.5 text-[11px] font-medium ${
-            mobileTab === 'queue' ? 'text-emerald-400' : 'text-zinc-400'
+          className={`flex min-h-[54px] flex-col items-center justify-center py-2 text-[11px] font-medium transition ${
+            mobileTab === 'queue' ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           <ListMusic className="h-4 w-4 mb-0.5" />
-          Queue ({queue.length})
+          <span>Queue ({queue.length})</span>
         </button>
         <button
           type="button"
           onClick={() => setMobileTab('social')}
-          className={`flex flex-col items-center justify-center py-2.5 text-[11px] font-medium ${
-            mobileTab === 'social' ? 'text-emerald-400' : 'text-zinc-400'
+          className={`flex min-h-[54px] flex-col items-center justify-center py-2 text-[11px] font-medium transition ${
+            mobileTab === 'social' ? 'text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           <MessageSquare className="h-4 w-4 mb-0.5" />
-          Chat & People ({participants.length})
+          <span>Chat &amp; People ({participants.length})</span>
         </button>
       </nav>
 

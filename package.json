@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "npm run build --workspace=@listen-together/shared && npm run build --workspace=@listen-together/web && npm run dev --workspace=@listen-together/server",
     "start": "npm run start --workspace=@listen-together/server",
+    "start:railway": "node apps/server/dist/start.js",
     "build": "npm run build --workspace=@listen-together/shared && npm run build --workspace=@listen-together/server && npm run build --workspace=@listen-together/web",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,css}\"",

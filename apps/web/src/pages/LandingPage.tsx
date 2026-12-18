@@ -69,13 +69,13 @@ export function LandingPage() {
             className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.12),transparent_60%)]"
           />
 
-          <div className="relative mx-auto max-w-6xl px-4 py-20 sm:px-6 sm:py-28 text-center">
+          <div className="relative mx-auto max-w-6xl px-4 py-14 sm:px-6 sm:py-24 text-center">
             <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-1 text-xs font-medium text-emerald-300">
               <Disc3 className="h-3.5 w-3.5 animate-spin" style={{ animationDuration: '6s' }} />
               Real-time synchronized listening rooms
             </div>
 
-            <h1 className="mt-6 text-4xl font-bold tracking-tight text-white sm:text-6xl leading-[1.1]">
+            <h1 className="mt-6 text-3xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[1.12]">
               Press play together,
               <br />
               <span className="text-emerald-400">wherever you are.</span>

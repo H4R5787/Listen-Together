@@ -1,21 +1,27 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { UPLOAD_TRACK_ID_REGEX, type MusicSearchResult } from '@listen-together/shared';
 import { env } from '../../config/env.js';
+import { storagePaths } from '../../config/storage.js';
 import { AppError } from '../../utils/errors.js';
 
 export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
 const STREAM_URL_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
+const UPLOAD_DIR = storagePaths.uploadDir;
+const DATA_DIR = storagePaths.dataDir;
+const ACCOUNT_MEDIA_FILE = storagePaths.accountMediaFile;
 
 export type MediaExtension = 'mp3' | 'mp4' | 'm4a' | 'wav' | 'ogg' | 'webm';
 export type MediaKind = 'audio' | 'video';
 
 export interface UploadedMediaRecord {
   fileId: string;
-  roomId: string;
+  roomId: string | null;
+  ownerId: string | null;
+  linkedRoomIds: string[];
   uploadedById: string;
   uploadedByName: string;
   ext: MediaExtension;
@@ -25,6 +31,22 @@ export interface UploadedMediaRecord {
   sizeBytes: number;
   durationMs: number | null;
   createdAt: Date;
+}
+
+interface SerializedMediaRecord {
+  fileId: string;
+  roomId: string | null;
+  ownerId: string;
+  linkedRoomIds: string[];
+  uploadedById: string;
+  uploadedByName: string;
+  ext: MediaExtension;
+  mimeType: string;
+  kind: MediaKind;
+  title: string;
+  sizeBytes: number;
+  durationMs: number | null;
+  createdAt: string;
 }
 
 const EXTENSION_META: Record<MediaExtension, { mimeType: string; kind: MediaKind }> = {
@@ -139,6 +161,8 @@ function sanitizeTitleFromFilename(rawFilename: string, ext: MediaExtension): st
 
 export class MediaService {
   private readonly registry = new Map<string, UploadedMediaRecord>();
+  private accountMediaLoaded = false;
+  private writeQueue: Promise<void> = Promise.resolve();
 
   private resolveSafePath(fileId: string): string {
     if (!UPLOAD_TRACK_ID_REGEX.test(fileId)) {
@@ -151,9 +175,98 @@ export class MediaService {
     return resolved;
   }
 
+  private async ensureAccountMediaLoaded(): Promise<void> {
+    if (this.accountMediaLoaded) return;
+    this.accountMediaLoaded = true;
+    if (env.IS_TEST) return;
+
+    try {
+      const raw = await readFile(ACCOUNT_MEDIA_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as { media?: SerializedMediaRecord[] };
+      if (!Array.isArray(parsed?.media)) return;
+
+      for (const item of parsed.media) {
+        if (
+          !item ||
+          typeof item.fileId !== 'string' ||
+          typeof item.ownerId !== 'string' ||
+          !UPLOAD_TRACK_ID_REGEX.test(item.fileId) ||
+          !(item.ext in EXTENSION_META)
+        ) {
+          continue;
+        }
+        const safePath = this.resolveSafePath(item.fileId);
+        if (!fs.existsSync(safePath)) continue;
+
+        if (!this.registry.has(item.fileId)) {
+          this.registry.set(item.fileId, {
+            fileId: item.fileId,
+            roomId: item.roomId ?? null,
+            ownerId: item.ownerId,
+            linkedRoomIds: Array.isArray(item.linkedRoomIds) ? item.linkedRoomIds : [],
+            uploadedById: item.uploadedById,
+            uploadedByName: item.uploadedByName,
+            ext: item.ext,
+            mimeType: item.mimeType,
+            kind: item.kind,
+            title: item.title,
+            sizeBytes: item.sizeBytes,
+            durationMs: item.durationMs ?? null,
+            createdAt: new Date(item.createdAt),
+          });
+        }
+      }
+    } catch {
+      // No saved account media index yet
+    }
+  }
+
+  private async persistAccountMedia(): Promise<void> {
+    if (env.IS_TEST) return;
+
+    const serializable: SerializedMediaRecord[] = [];
+    for (const rec of this.registry.values()) {
+      if (!rec.ownerId) continue;
+      serializable.push({
+        fileId: rec.fileId,
+        roomId: rec.roomId,
+        ownerId: rec.ownerId,
+        linkedRoomIds: rec.linkedRoomIds,
+        uploadedById: rec.uploadedById,
+        uploadedByName: rec.uploadedByName,
+        ext: rec.ext,
+        mimeType: rec.mimeType,
+        kind: rec.kind,
+        title: rec.title,
+        sizeBytes: rec.sizeBytes,
+        durationMs: rec.durationMs,
+        createdAt: rec.createdAt.toISOString(),
+      });
+    }
+
+    const payload = JSON.stringify({ media: serializable });
+    this.writeQueue = this.writeQueue.then(async () => {
+      await mkdir(DATA_DIR, { recursive: true });
+      const tmpPath = path.resolve(DATA_DIR, `account-media.${randomUUID()}.tmp`);
+      if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
+        throw new Error('Invalid temp account media path');
+      }
+      await writeFile(tmpPath, payload, 'utf8');
+      await rename(tmpPath, ACCOUNT_MEDIA_FILE);
+    });
+
+    await this.writeQueue;
+  }
+
+  clearMemoryForTest(): void {
+    this.registry.clear();
+    this.accountMediaLoaded = true;
+  }
+
   private registerMediaRecord(params: {
     fileId: string;
-    roomId: string;
+    roomId: string | null;
+    ownerId?: string | null;
     uploadedById: string;
     uploadedByName: string;
     ext: MediaExtension;
@@ -174,6 +287,8 @@ export class MediaService {
     const record: UploadedMediaRecord = {
       fileId: params.fileId,
       roomId: params.roomId,
+      ownerId: params.ownerId ?? null,
+      linkedRoomIds: [],
       uploadedById: params.uploadedById,
       uploadedByName: params.uploadedByName,
       ext: params.ext,
@@ -201,7 +316,8 @@ export class MediaService {
   }
 
   async saveUploadedMedia(params: {
-    roomId: string;
+    roomId: string | null;
+    ownerId?: string | null;
     uploadedById: string;
     uploadedByName: string;
     originalFilename: string;
@@ -209,6 +325,8 @@ export class MediaService {
     buffer: Buffer;
     durationMs?: number | null;
   }): Promise<{ track: MusicSearchResult; record: UploadedMediaRecord }> {
+    await this.ensureAccountMediaLoaded();
+
     if (!Buffer.isBuffer(params.buffer) || params.buffer.length === 0) {
       throw new AppError(400, 'INVALID_INPUT', 'Uploaded file is empty');
     }
@@ -223,9 +341,10 @@ export class MediaService {
     await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
     await fs.promises.writeFile(safePath, params.buffer);
 
-    return this.registerMediaRecord({
+    const created = this.registerMediaRecord({
       fileId,
       roomId: params.roomId,
+      ownerId: params.ownerId ?? null,
       uploadedById: params.uploadedById,
       uploadedByName: params.uploadedByName,
       ext,
@@ -233,10 +352,17 @@ export class MediaService {
       sizeBytes: params.buffer.length,
       durationMs: params.durationMs,
     });
+
+    if (created.record.ownerId) {
+      await this.persistAccountMedia();
+    }
+
+    return created;
   }
 
   async saveUploadedMediaStream(params: {
-    roomId: string;
+    roomId: string | null;
+    ownerId?: string | null;
     uploadedById: string;
     uploadedByName: string;
     originalFilename: string;
@@ -244,6 +370,7 @@ export class MediaService {
     stream: Readable;
     durationMs?: number | null;
   }): Promise<{ track: MusicSearchResult; record: UploadedMediaRecord }> {
+    await this.ensureAccountMediaLoaded();
     await fs.promises.mkdir(UPLOAD_DIR, { recursive: true });
     const tempPath = path.resolve(UPLOAD_DIR, `.tmp-${randomUUID()}`);
     if (!tempPath.startsWith(UPLOAD_DIR + path.sep)) {
@@ -307,9 +434,10 @@ export class MediaService {
 
       await fs.promises.rename(tempPath, safePath);
 
-      return this.registerMediaRecord({
+      const created = this.registerMediaRecord({
         fileId,
         roomId: params.roomId,
+        ownerId: params.ownerId ?? null,
         uploadedById: params.uploadedById,
         uploadedByName: params.uploadedByName,
         ext,
@@ -317,26 +445,86 @@ export class MediaService {
         sizeBytes: totalBytes,
         durationMs: params.durationMs,
       });
+
+      if (created.record.ownerId) {
+        await this.persistAccountMedia();
+      }
+
+      return created;
     } catch (err) {
       await fs.promises.unlink(tempPath).catch(() => undefined);
       throw err;
     }
   }
 
-  assertMediaBelongsToRoom(roomId: string, fileId: string): UploadedMediaRecord {
+  async retainMediaForAccount(fileId: string, ownerId: string): Promise<UploadedMediaRecord> {
+    await this.ensureAccountMediaLoaded();
+    const safePath = this.resolveSafePath(fileId);
     const record = this.registry.get(fileId);
-    if (!record || record.roomId !== roomId) {
+    if (!record || !fs.existsSync(safePath)) {
+      throw new AppError(404, 'NOT_FOUND', 'Uploaded media file is no longer available');
+    }
+    if (record.ownerId && record.ownerId !== ownerId) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not own this uploaded media file');
+    }
+    if (!record.ownerId) {
+      record.ownerId = ownerId;
+      await this.persistAccountMedia();
+    }
+    return record;
+  }
+
+  async assertCanAddMediaToRoom(
+    roomId: string,
+    userId: string,
+    fileId: string,
+  ): Promise<UploadedMediaRecord> {
+    await this.ensureAccountMediaLoaded();
+    const safePath = this.resolveSafePath(fileId);
+    const record = this.registry.get(fileId);
+    if (!record || !fs.existsSync(safePath)) {
+      throw new AppError(404, 'NOT_FOUND', 'Uploaded media file not found for this room');
+    }
+
+    const allowed =
+      record.roomId === roomId ||
+      record.ownerId === userId ||
+      record.linkedRoomIds.includes(roomId);
+
+    if (!allowed) {
+      throw new AppError(404, 'NOT_FOUND', 'Uploaded media file not found for this room');
+    }
+
+    if (record.roomId !== roomId && !record.linkedRoomIds.includes(roomId)) {
+      record.linkedRoomIds.push(roomId);
+      if (record.ownerId) {
+        await this.persistAccountMedia();
+      }
+    }
+
+    return record;
+  }
+
+  async assertMediaBelongsToRoom(roomId: string, fileId: string): Promise<UploadedMediaRecord> {
+    await this.ensureAccountMediaLoaded();
+    const record = this.registry.get(fileId);
+    const accessible =
+      record && (record.roomId === roomId || record.linkedRoomIds.includes(roomId));
+    if (!accessible) {
       throw new AppError(404, 'NOT_FOUND', 'Uploaded media file not found for this room');
     }
     return record;
   }
 
-  createSignedStreamUrl(roomId: string, fileId: string): {
+  async createSignedStreamUrl(
+    roomId: string,
+    fileId: string,
+  ): Promise<{
     streamUrl: string;
     kind: MediaKind;
     mimeType: string;
-  } {
-    const record = this.assertMediaBelongsToRoom(roomId, fileId);
+  }> {
+    const record = await this.assertMediaBelongsToRoom(roomId, fileId);
     const exp = Date.now() + STREAM_URL_TTL_MS;
     const sig = this.computeSignature(roomId, fileId, exp);
     return {
@@ -362,7 +550,7 @@ export class MediaService {
     roomId: string,
     fileId: string,
   ): Promise<{ filePath: string; sizeBytes: number; record: UploadedMediaRecord }> {
-    const record = this.assertMediaBelongsToRoom(roomId, fileId);
+    const record = await this.assertMediaBelongsToRoom(roomId, fileId);
     const filePath = this.resolveSafePath(fileId);
     try {
       const stat = await fs.promises.stat(filePath);
@@ -373,7 +561,21 @@ export class MediaService {
   }
 
   async cleanupRoomMedia(roomId: string): Promise<void> {
-    const entries = Array.from(this.registry.values()).filter((r) => r.roomId === roomId);
+    await this.ensureAccountMediaLoaded();
+    let mutatedAccountMetadata = false;
+
+    for (const entry of this.registry.values()) {
+      if (entry.linkedRoomIds.includes(roomId)) {
+        entry.linkedRoomIds = entry.linkedRoomIds.filter((id) => id !== roomId);
+        if (entry.ownerId) {
+          mutatedAccountMetadata = true;
+        }
+      }
+    }
+
+    const entries = Array.from(this.registry.values()).filter(
+      (r) => r.roomId === roomId && !r.ownerId,
+    );
     await Promise.all(
       entries.map(async (entry) => {
         this.registry.delete(entry.fileId);
@@ -385,6 +587,10 @@ export class MediaService {
         }
       }),
     );
+
+    if (mutatedAccountMetadata) {
+      await this.persistAccountMedia();
+    }
   }
 
   listMediaRecords(): UploadedMediaRecord[] {

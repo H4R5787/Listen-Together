@@ -94,7 +94,7 @@ describe('driftCorrection', () => {
     expect(res.targetPositionMs).toBe(60_000);
   });
 
-  it('skips drift correction while player is buffering', () => {
+  it('skips drift correction and resets consecutive streak while player is buffering', () => {
     const res = evaluateDrift({
       hasTrack: true,
       isPlaying: true,
@@ -109,6 +109,44 @@ describe('driftCorrection', () => {
     });
 
     expect(res.action).toBe('NONE');
+    expect(res.nextConsecutiveDriftCount).toBe(0);
+  });
+
+  it('suppresses repeated PLAY_AND_SEEK retries during playRetryCooldownMs', () => {
+    const res = evaluateDrift({
+      hasTrack: true,
+      isPlaying: true,
+      isBuffering: false,
+      expectedPositionMs: 12_000,
+      actualPositionMs: 11_400,
+      actualIsPlaying: false,
+      currentPlaybackRate: 1,
+      nowMs: 11_000,
+      lastSeekAtMs: 9_800,
+      lastPlayAttemptAtMs: 9_800, // 1200ms ago (< 2500ms cooldown)
+      consecutiveDriftCount: 0,
+    });
+
+    expect(res.action).toBe('NONE');
+  });
+
+  it('resumes playback without issuing a disruptive seek when drift is below resyncSeekThresholdMs', () => {
+    const res = evaluateDrift({
+      hasTrack: true,
+      isPlaying: true,
+      isBuffering: false,
+      expectedPositionMs: 12_000,
+      actualPositionMs: 11_350, // 650ms off — just resume playing without seeking
+      actualIsPlaying: false,
+      currentPlaybackRate: 1,
+      nowMs: 20_000,
+      lastSeekAtMs: 5_000,
+      lastPlayAttemptAtMs: 5_000,
+      consecutiveDriftCount: 0,
+    });
+
+    expect(res.action).toBe('PLAY_AND_SEEK');
+    expect(res.targetPositionMs).toBeUndefined();
   });
 
   it('pauses and aligns position when authoritative state is paused', () => {

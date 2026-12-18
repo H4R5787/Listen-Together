@@ -12,15 +12,16 @@ import {
   Music,
   Play,
   Plus,
-  Search,
   ShieldCheck,
   Trash2,
   UserPlus,
   X,
 } from 'lucide-react';
 import { Navbar } from '../components/layout/Navbar';
+import { ProfileMusicFinder } from '../components/profile/ProfileMusicFinder';
 import { api } from '../lib/api';
 import { formatMs } from '../lib/format';
+import { getUploadBadge } from '../lib/musicHelpers';
 import { useAuthStore } from '../stores/authStore';
 import {
   ensureRegisteredBackendSession,
@@ -55,13 +56,6 @@ export function ProfilePage() {
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
   const [editPlaylistName, setEditPlaylistName] = useState('');
   const [savingPlaylistEdit, setSavingPlaylistEdit] = useState(false);
-
-  // Add songs to selected playlist
-  const [songQuery, setSongQuery] = useState('');
-  const [searchingSongs, setSearchingSongs] = useState(false);
-  const [songResults, setSongResults] = useState<MusicSearchResult[]>([]);
-  const [songSearchError, setSongSearchError] = useState<string | null>(null);
-  const [addingTrackKey, setAddingTrackKey] = useState<string | null>(null);
 
   // Launch room from playlist
   const [startingRoomId, setStartingRoomId] = useState<string | null>(null);
@@ -179,51 +173,50 @@ export function ProfilePage() {
     }
   }
 
-  async function handleSearchSongs(e: FormEvent) {
-    e.preventDefault();
-    const q = songQuery.trim();
-    if (!q || searchingSongs) return;
-    setSearchingSongs(true);
-    setSongSearchError(null);
-    try {
-      await ensureRegisteredBackendSession();
-      const lower = q.toLowerCase();
-      if (
-        lower.startsWith('http://') ||
-        lower.startsWith('https://') ||
-        lower.includes('youtu.be/') ||
-        lower.includes('youtube.com/')
-      ) {
-        const resolved = await api.resolveMusicUrl(q);
-        setSongResults([resolved.track]);
-      } else {
-        const res = await api.searchMusic(q, 8);
-        setSongResults(res.results);
-      }
-    } catch (err) {
-      setSongSearchError(err instanceof Error ? err.message : 'Unable to search songs.');
-    } finally {
-      setSearchingSongs(false);
-    }
-  }
-
-  async function handleAddSongToSelected(track: MusicSearchResult) {
-    if (!selectedPlaylist || addingTrackKey) return;
-    const key = `${track.provider}:${track.providerTrackId}`;
-    setAddingTrackKey(key);
+  async function handleAddTracksToPlaylist(
+    tracks: MusicSearchResult[],
+    options?: { quickPlaylistName?: string },
+  ) {
+    if (tracks.length === 0) return;
     setError(null);
     try {
-      const res = await api.addTrackToPlaylist(selectedPlaylist.id, track);
+      await ensureRegisteredBackendSession();
+      if (!selectedPlaylist) {
+        const targetName =
+          options?.quickPlaylistName?.trim() || newName.trim() || 'My Playlist';
+        const res = await api.createPlaylist({
+          name: targetName,
+          description: newDescription.trim() || null,
+          tracks,
+        });
+        setPlaylists((prev) => [res.playlist, ...prev]);
+        setSelectedId(res.playlist.id);
+        setNewName('');
+        setNewDescription('');
+        setNotice(
+          tracks.length === 1
+            ? `Created "${res.playlist.name}" with "${tracks[0]!.title}".`
+            : `Created "${res.playlist.name}" with ${res.playlist.trackCount} tracks.`,
+        );
+        return;
+      }
+
+      const res =
+        tracks.length === 1
+          ? await api.addTrackToPlaylist(selectedPlaylist.id, tracks[0]!)
+          : await api.addTracksToPlaylist(selectedPlaylist.id, tracks);
       setPlaylists((prev) => prev.map((p) => (p.id === res.playlist.id ? res.playlist : p)));
       setNotice(
         res.addedCount === 0
-          ? `"${track.title}" is already in "${res.playlist.name}".`
-          : `Added "${track.title}" to "${res.playlist.name}".`,
+          ? tracks.length === 1
+            ? `"${tracks[0]!.title}" is already in "${res.playlist.name}".`
+            : `Those tracks are already in "${res.playlist.name}".`
+          : tracks.length === 1
+            ? `Added "${tracks[0]!.title}" to "${res.playlist.name}".`
+            : `Added ${res.addedCount} tracks to "${res.playlist.name}".`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not add song to playlist.');
-    } finally {
-      setAddingTrackKey(null);
     }
   }
 
@@ -324,19 +317,19 @@ export function ProfilePage() {
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
       <Navbar />
 
-      <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 space-y-6">
+      <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6 sm:py-8 sm:px-6 space-y-6">
         {/* Profile Header Card */}
-        <section className="glass-surface rounded-3xl p-6 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-start gap-4">
+        <section className="glass-surface rounded-3xl p-5 sm:p-6 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3.5 sm:gap-4 min-w-0">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-emerald-500/35 bg-emerald-500/15 text-emerald-300 font-bold text-lg shrink-0">
               {(user?.displayName || firebaseUser.email || 'U').slice(0, 2).toUpperCase()}
             </div>
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold text-white truncate">
+            <div className="space-y-1 min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 className="text-lg sm:text-xl font-bold text-white truncate">
                   {user?.displayName || firebaseUser.email?.split('@')[0] || 'My Profile'}
                 </h1>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300 shrink-0">
                   <ShieldCheck className="h-3 w-3" />
                   Registered Account
                 </span>
@@ -350,8 +343,8 @@ export function ProfilePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <form onSubmit={handleSaveDisplayName} className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto">
+            <form onSubmit={handleSaveDisplayName} className="flex items-center gap-2 w-full sm:w-auto min-w-0">
               <label htmlFor="profile-display-name" className="sr-only">
                 Display Name
               </label>
@@ -362,12 +355,12 @@ export function ProfilePage() {
                 value={displayNameInput}
                 onChange={(e) => setDisplayNameInput(e.target.value)}
                 placeholder="Display name"
-                className="w-40 sm:w-48 rounded-xl border border-white/[0.1] bg-obsidian-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+                className="flex-1 sm:flex-initial min-w-0 sm:w-48 rounded-xl border border-white/[0.1] bg-obsidian-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!displayNameInput.trim() || savingName}
-                className="rounded-xl border border-white/[0.1] bg-white/[0.05] hover:bg-white/[0.1] px-3 py-2 text-xs font-medium text-white transition disabled:opacity-50"
+                className="rounded-xl border border-white/[0.1] bg-white/[0.05] hover:bg-white/[0.1] px-3 py-2 text-xs font-medium text-white transition disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 {savingName ? 'Saving...' : 'Update Name'}
               </button>
@@ -376,7 +369,7 @@ export function ProfilePage() {
             <button
               type="button"
               onClick={() => void logoutFirebaseUser().then(() => navigate('/login'))}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-zinc-200 transition"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-3.5 py-2 text-xs font-medium text-zinc-200 transition whitespace-nowrap shrink-0"
             >
               <LogOut className="h-3.5 w-3.5" />
               Log Out
@@ -570,15 +563,22 @@ export function ProfilePage() {
             </div>
           </section>
 
-          {/* Right: Selected Playlist Detail + Add Songs */}
+          {/* Right: Always-available Search & MP3/MP4 Upload + Selected Playlist Detail */}
           <section className="lg:col-span-7 glass-surface rounded-2xl p-5 flex flex-col gap-5">
+            <ProfileMusicFinder
+              playlists={playlists}
+              selectedPlaylist={selectedPlaylist}
+              onSelectPlaylist={setSelectedId}
+              onAddTracks={handleAddTracksToPlaylist}
+            />
+
             {!selectedPlaylist ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-16 text-center space-y-2">
-                <Music className="h-10 w-10 text-zinc-600" />
-                <p className="text-sm font-medium text-zinc-300">Select or create a playlist</p>
+              <div className="flex-1 flex flex-col items-center justify-center py-10 text-center space-y-2">
+                <Music className="h-9 w-9 text-zinc-600" />
+                <p className="text-sm font-medium text-zinc-300">No playlist selected yet</p>
                 <p className="text-xs text-zinc-500 max-w-sm">
-                  Organize your favorite YouTube tracks into saved playlists and launch a listening
-                  room anytime with one click.
+                  Search outside music or upload an MP3/MP4 file above to create a playlist
+                  automatically, or name a new playlist on the left.
                 </p>
               </div>
             ) : (
@@ -601,7 +601,7 @@ export function ProfilePage() {
                     type="button"
                     disabled={selectedPlaylist.tracks.length === 0 || startingRoomId === selectedPlaylist.id}
                     onClick={() => void handleStartRoomWithPlaylist(selectedPlaylist)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-40"
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 sm:py-2 text-xs font-semibold text-zinc-950 transition disabled:opacity-40 shrink-0"
                   >
                     <Play className="h-3.5 w-3.5" />
                     <span>
@@ -612,97 +612,6 @@ export function ProfilePage() {
                   </button>
                 </div>
 
-                {/* Add Songs Search */}
-                <form onSubmit={handleSearchSongs} className="space-y-2">
-                  <label htmlFor="profile-song-search" className="block text-xs font-medium text-zinc-300">
-                    Add Songs to &ldquo;{selectedPlaylist.name}&rdquo;
-                  </label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-500" />
-                      <input
-                        id="profile-song-search"
-                        type="text"
-                        value={songQuery}
-                        onChange={(e) => setSongQuery(e.target.value)}
-                        placeholder="Search music or paste a YouTube URL..."
-                        className="w-full rounded-xl border border-white/[0.1] bg-obsidian-950 pl-9 pr-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-emerald-400/60 focus:outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={!songQuery.trim() || searchingSongs}
-                      className="rounded-xl bg-white/[0.08] hover:bg-white/[0.14] px-4 py-2 text-xs font-semibold text-white transition disabled:opacity-40"
-                    >
-                      {searchingSongs ? 'Searching...' : 'Search'}
-                    </button>
-                  </div>
-
-                  {songSearchError && (
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                      {songSearchError}
-                    </div>
-                  )}
-
-                  {songResults.length > 0 && (
-                    <div className="rounded-xl border border-emerald-500/25 bg-obsidian-950/90 p-2.5 space-y-2">
-                      <div className="flex items-center justify-between px-1">
-                        <span className="text-[11px] font-semibold text-emerald-300">
-                          Search Results ({songResults.length})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSongResults([])}
-                          className="text-[11px] text-zinc-400 hover:text-white"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                      <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1">
-                        {songResults.map((track) => {
-                          const key = `${track.provider}:${track.providerTrackId}`;
-                          return (
-                            <div
-                              key={key}
-                              className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-2"
-                            >
-                              {track.artworkUrl ? (
-                                <img
-                                  src={track.artworkUrl}
-                                  alt={track.title}
-                                  className="h-10 w-14 rounded-lg object-cover shrink-0"
-                                />
-                              ) : (
-                                <div className="flex h-10 w-14 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-500 shrink-0">
-                                  <Film className="h-4 w-4" />
-                                </div>
-                              )}
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-xs font-medium text-white">
-                                  {track.title}
-                                </div>
-                                <div className="truncate text-[11px] text-zinc-400">
-                                  {track.artist}
-                                  {track.durationMs ? ` · ${formatMs(track.durationMs)}` : ''}
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                disabled={addingTrackKey === key}
-                                onClick={() => void handleAddSongToSelected(track)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-medium text-emerald-300 transition shrink-0 disabled:opacity-50"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                                <span>{addingTrackKey === key ? 'Adding...' : 'Add'}</span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </form>
-
                 {/* Playlist Track List */}
                 <div className="space-y-2">
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -710,49 +619,67 @@ export function ProfilePage() {
                   </h3>
                   {selectedPlaylist.tracks.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-white/[0.08] py-10 text-center text-xs text-zinc-500">
-                      This playlist is empty. Search above to add tracks, or save tracks directly
-                      from any listening room.
+                      This playlist is empty. Search music or upload MP3/MP4 files above, or save
+                      tracks from any listening room.
                     </div>
                   ) : (
                     <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
-                      {selectedPlaylist.tracks.map((item, idx) => (
-                        <div
-                          key={item.id}
-                          className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5"
-                        >
-                          <span className="w-5 text-center font-mono text-[11px] text-zinc-500 shrink-0">
-                            {idx + 1}
-                          </span>
-                          {item.track.artworkUrl ? (
-                            <img
-                              src={item.track.artworkUrl}
-                              alt={item.track.title}
-                              className="h-10 w-10 rounded-lg object-cover shrink-0"
-                            />
-                          ) : (
-                            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-500 shrink-0">
-                              <Music className="h-4 w-4" />
-                            </div>
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-xs font-medium text-white">
-                              {item.track.title}
-                            </div>
-                            <div className="truncate text-[11px] text-zinc-400">
-                              {item.track.artist}
-                              {item.track.durationMs ? ` · ${formatMs(item.track.durationMs)}` : ''}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveTrack(selectedPlaylist.id, item.id)}
-                            aria-label={`Remove ${item.track.title} from playlist`}
-                            className="rounded-lg p-1.5 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition shrink-0"
+                      {selectedPlaylist.tracks.map((item, idx) => {
+                        const badge = getUploadBadge(item.track);
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <span className="w-5 text-center font-mono text-[11px] text-zinc-500 shrink-0">
+                              {idx + 1}
+                            </span>
+                            {item.track.artworkUrl ? (
+                              <img
+                                src={item.track.artworkUrl}
+                                alt={item.track.title}
+                                className="h-10 w-10 rounded-lg object-cover shrink-0"
+                              />
+                            ) : badge ? (
+                              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/15 text-emerald-300 shrink-0">
+                                {badge.isVideo ? (
+                                  <Film className="h-4 w-4" />
+                                ) : (
+                                  <Music className="h-4 w-4" />
+                                )}
+                              </div>
+                            ) : (
+                              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/[0.06] text-zinc-500 shrink-0">
+                                <Music className="h-4 w-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="truncate text-xs font-medium text-white">
+                                  {item.track.title}
+                                </span>
+                                {badge && (
+                                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                                    {badge.label}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="truncate text-[11px] text-zinc-400">
+                                {item.track.artist}
+                                {item.track.durationMs ? ` · ${formatMs(item.track.durationMs)}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveTrack(selectedPlaylist.id, item.id)}
+                              aria-label={`Remove ${item.track.title} from playlist`}
+                              className="rounded-lg p-1.5 text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition shrink-0"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

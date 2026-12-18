@@ -8,17 +8,16 @@ import type {
   TrackDTO,
 } from '@listen-together/shared';
 import { env } from '../../config/env.js';
+import { storagePaths } from '../../config/storage.js';
 import { isUsingPostgres, prisma, type SavedPlaylistWithTracks } from '../../db/prisma.js';
 import { AppError } from '../../utils/errors.js';
+import { mediaService } from '../music/media.service.js';
 
 const MAX_PLAYLISTS_PER_USER = 50;
 const MAX_TRACKS_PER_PLAYLIST = 100;
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const PLAYLISTS_FILE = path.resolve(DATA_DIR, 'playlists.json');
-if (!PLAYLISTS_FILE.startsWith(DATA_DIR + path.sep)) {
-  throw new Error('Invalid playlists storage path');
-}
+const DATA_DIR = storagePaths.dataDir;
+const PLAYLISTS_FILE = storagePaths.playlistsFile;
 
 export interface PlaylistTrackInput {
   provider: MusicProviderType;
@@ -210,6 +209,9 @@ export class PlaylistService {
     for (const track of input.tracks ?? []) {
       const key = `${track.provider}:${track.providerTrackId}`;
       if (!seenKeys.has(key) && uniqueInputs.length < MAX_TRACKS_PER_PLAYLIST) {
+        if (track.provider === 'UPLOAD') {
+          await mediaService.retainMediaForAccount(track.providerTrackId, ownerId);
+        }
         seenKeys.add(key);
         uniqueInputs.push(track);
       }
@@ -373,6 +375,9 @@ export class PlaylistService {
           );
         }
         break;
+      }
+      if (input.provider === 'UPLOAD') {
+        await mediaService.retainMediaForAccount(input.providerTrackId, ownerId);
       }
       existingKeys.add(key);
       toAdd.push(input);

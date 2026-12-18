@@ -119,6 +119,7 @@ export class AdminService {
 
     const mediaByRoom = new Map<string, { count: number; bytes: number }>();
     for (const rec of mediaRecords) {
+      if (!rec.roomId) continue;
       const entry = mediaByRoom.get(rec.roomId) ?? { count: 0, bytes: 0 };
       entry.count += 1;
       entry.bytes += rec.sizeBytes;

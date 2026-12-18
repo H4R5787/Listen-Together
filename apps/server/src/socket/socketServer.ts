@@ -37,7 +37,7 @@ export function createSocketServer(
     httpServer,
     {
       cors: {
-        origin: process.env.CLIENT_ORIGIN ? env.CORS_ORIGINS : true,
+        origin: env.CORS_ORIGINS.length > 0 ? env.CORS_ORIGINS : true,
         credentials: true,
       },
       pingInterval: 10_000,

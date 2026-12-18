@@ -29,15 +29,6 @@ export function LoginPage() {
   const { firebaseUser, setFirebaseUser, logoutFirebaseUser } = useFirebaseAuthStore();
 
   const redirectTarget = searchParams.get('redirect');
-  const postLoginTarget =
-    redirectTarget &&
-    redirectTarget.startsWith('/') &&
-    !redirectTarget.startsWith('//') &&
-    redirectTarget !== '/admin' &&
-    redirectTarget !== '/login' &&
-    redirectTarget !== '/signin'
-      ? redirectTarget
-      : '/dashboard';
 
   const [tab, setTab] = useState<LoginTab>('account');
   const [accountMode, setAccountMode] = useState<AccountMode>('signin');
@@ -88,12 +79,6 @@ export function LoginPage() {
     };
   }, [redirectTarget]);
 
-  useEffect(() => {
-    if (firebaseUser && !adminToken && !verificationEmail) {
-      navigate(postLoginTarget, { replace: true });
-    }
-  }, [firebaseUser, adminToken, verificationEmail, navigate, postLoginTarget]);
-
   function switchAccountMode(nextMode: AccountMode) {
     setAccountMode(nextMode);
     setAccountError(null);
@@ -126,8 +111,8 @@ export function LoginPage() {
         return;
       }
       setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-      void syncBackendAccountSession(result.user);
-      navigate(postLoginTarget, { replace: true });
+      await syncBackendAccountSession(result.user);
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       setAccountError(formatFirebaseGoogleError(err));
     } finally {
@@ -232,8 +217,8 @@ export function LoginPage() {
           return;
         }
         setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-        void syncBackendAccountSession(result.user);
-        navigate(postLoginTarget, { replace: true });
+        await syncBackendAccountSession(result.user);
+        navigate('/dashboard', { replace: true });
         return;
       } catch (firebaseErr) {
         if (isFirebaseInvalidCredentialError(firebaseErr) && !authStatus?.setupRequired) {

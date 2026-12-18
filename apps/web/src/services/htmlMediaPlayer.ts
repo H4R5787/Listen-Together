@@ -6,6 +6,10 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
   private currentSrc: string | null = null;
   private pendingSeekSeconds: number | null = null;
   private pendingAutoPlay = false;
+  private desiredPlaying = false;
+  private playPending = false;
+  private isSeeking = false;
+  private isLoadingTrack = false;
   private status: PlayerPlaybackStatus = 'UNSTARTED';
   private destroyed = false;
 
@@ -18,10 +22,15 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
     if (!el) return;
 
     el.addEventListener('loadedmetadata', this.handleLoadedMetadata);
+    el.addEventListener('loadeddata', this.handleLoadedData);
     el.addEventListener('canplay', this.handleCanPlay);
+    el.addEventListener('canplaythrough', this.handleCanPlay);
     el.addEventListener('playing', this.handlePlaying);
     el.addEventListener('pause', this.handlePause);
+    el.addEventListener('seeking', this.handleSeeking);
+    el.addEventListener('seeked', this.handleSeeked);
     el.addEventListener('waiting', this.handleWaiting);
+    el.addEventListener('stalled', this.handleWaiting);
     el.addEventListener('ended', this.handleEnded);
     el.addEventListener('error', this.handleError);
     this.callbacks.onReady?.();
@@ -31,10 +40,15 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
     const el = this.element;
     if (!el) return;
     el.removeEventListener('loadedmetadata', this.handleLoadedMetadata);
+    el.removeEventListener('loadeddata', this.handleLoadedData);
     el.removeEventListener('canplay', this.handleCanPlay);
+    el.removeEventListener('canplaythrough', this.handleCanPlay);
     el.removeEventListener('playing', this.handlePlaying);
     el.removeEventListener('pause', this.handlePause);
+    el.removeEventListener('seeking', this.handleSeeking);
+    el.removeEventListener('seeked', this.handleSeeked);
     el.removeEventListener('waiting', this.handleWaiting);
+    el.removeEventListener('stalled', this.handleWaiting);
     el.removeEventListener('ended', this.handleEnded);
     el.removeEventListener('error', this.handleError);
     this.element = null;
@@ -43,69 +57,137 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
   private handleLoadedMetadata = (): void => {
     const el = this.element;
     if (!el || this.destroyed) return;
+    this.isLoadingTrack = false;
     if (this.pendingSeekSeconds !== null) {
-      el.currentTime = Math.max(0, this.pendingSeekSeconds);
+      const target = Math.max(0, this.pendingSeekSeconds);
       this.pendingSeekSeconds = null;
+      if (Math.abs(el.currentTime - target) > 0.35) {
+        this.isSeeking = true;
+        el.currentTime = target;
+      }
     }
-    this.status = el.paused ? 'CUED' : 'PLAYING';
-    if (this.pendingAutoPlay) {
+    if (this.pendingAutoPlay && this.desiredPlaying) {
       this.pendingAutoPlay = false;
+      this.status = 'BUFFERING';
+      this.play();
+    } else {
+      this.status = el.paused ? 'CUED' : 'PLAYING';
+    }
+  };
+
+  private handleLoadedData = (): void => {
+    const el = this.element;
+    if (!el || this.destroyed) return;
+    this.isLoadingTrack = false;
+    if (this.desiredPlaying && el.paused && !this.playPending) {
       this.play();
     }
   };
 
   private handleCanPlay = (): void => {
-    if (this.destroyed) return;
-    if (this.status === 'BUFFERING') {
-      this.status = this.element?.paused ? 'PAUSED' : 'PLAYING';
+    const el = this.element;
+    if (!el || this.destroyed) return;
+    this.isLoadingTrack = false;
+    if (this.desiredPlaying && el.paused && !this.playPending && !this.isSeeking) {
+      this.play();
+      return;
+    }
+    if (this.status === 'BUFFERING' && !el.seeking) {
+      this.status = el.paused ? 'PAUSED' : 'PLAYING';
       this.callbacks.onStateChange?.(this.status);
     }
   };
 
+  private handleSeeking = (): void => {
+    if (this.destroyed) return;
+    this.isSeeking = true;
+    this.status = 'BUFFERING';
+    this.callbacks.onStateChange?.('BUFFERING');
+  };
+
+  private handleSeeked = (): void => {
+    const el = this.element;
+    if (!el || this.destroyed) return;
+    this.isSeeking = false;
+    if (this.desiredPlaying && el.paused && !this.playPending) {
+      this.status = 'BUFFERING';
+      this.play();
+      return;
+    }
+    this.status = el.paused ? 'PAUSED' : 'PLAYING';
+    this.callbacks.onStateChange?.(this.status);
+  };
+
   private handlePlaying = (): void => {
     if (this.destroyed) return;
+    this.isLoadingTrack = false;
+    this.isSeeking = false;
+    this.playPending = false;
     this.status = 'PLAYING';
     this.callbacks.onStateChange?.('PLAYING');
   };
 
   private handlePause = (): void => {
-    if (this.destroyed || this.element?.ended) return;
+    const el = this.element;
+    if (this.destroyed || el?.ended) return;
+    this.playPending = false;
+    if (this.isLoadingTrack || this.isSeeking || el?.seeking) {
+      return;
+    }
     this.status = 'PAUSED';
     this.callbacks.onStateChange?.('PAUSED');
   };
 
   private handleWaiting = (): void => {
     if (this.destroyed) return;
-    this.status = 'BUFFERING';
-    this.callbacks.onStateChange?.('BUFFERING');
+    if (this.desiredPlaying || !this.element?.paused) {
+      this.status = 'BUFFERING';
+      this.callbacks.onStateChange?.('BUFFERING');
+    }
   };
 
   private handleEnded = (): void => {
     if (this.destroyed) return;
+    this.desiredPlaying = false;
+    this.playPending = false;
+    this.isSeeking = false;
+    this.isLoadingTrack = false;
     this.status = 'ENDED';
     this.callbacks.onStateChange?.('ENDED');
   };
 
   private handleError = (): void => {
     if (this.destroyed || !this.currentSrc) return;
+    this.playPending = false;
+    this.isSeeking = false;
+    this.isLoadingTrack = false;
     this.callbacks.onError?.(-1, 'Unable to play this uploaded media file in your browser.');
   };
 
   loadTrack(streamUrl: string, startSeconds: number, autoPlay: boolean): void {
     const el = this.element;
+    const target = Math.max(0, startSeconds);
     this.currentSrc = streamUrl;
-    this.pendingSeekSeconds = Math.max(0, startSeconds);
+    this.desiredPlaying = autoPlay;
+    this.pendingSeekSeconds = target;
     this.pendingAutoPlay = autoPlay;
+    this.playPending = false;
+    this.isSeeking = false;
 
     if (!el) return;
 
     if (el.getAttribute('src') !== streamUrl) {
-      this.status = 'UNSTARTED';
+      this.isLoadingTrack = true;
+      this.status = autoPlay ? 'BUFFERING' : 'UNSTARTED';
       el.src = streamUrl;
       el.load();
     } else {
+      this.isLoadingTrack = false;
       if (el.readyState >= 1) {
-        el.currentTime = Math.max(0, startSeconds);
+        if (Math.abs(el.currentTime - target) > 0.35) {
+          this.isSeeking = true;
+          el.currentTime = target;
+        }
         this.pendingSeekSeconds = null;
       }
       if (autoPlay) {
@@ -120,35 +202,68 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
   play(): void {
     const el = this.element;
     if (!el || !this.currentSrc) return;
+    this.desiredPlaying = true;
+    if (!el.paused && !el.ended) {
+      this.status = el.readyState >= 3 ? 'PLAYING' : 'BUFFERING';
+      return;
+    }
+    if (this.playPending) return;
+
+    this.playPending = true;
+    this.status = 'BUFFERING';
     const promise = el.play();
-    if (promise && typeof promise.catch === 'function') {
-      promise.catch((err: unknown) => {
-        if (this.destroyed) return;
-        const name = err instanceof Error ? err.name : '';
-        if (name === 'NotAllowedError') {
-          this.callbacks.onAutoplayBlocked?.();
-        }
-      });
+    if (promise && typeof promise.then === 'function') {
+      promise
+        .then(() => {
+          this.playPending = false;
+          if (this.destroyed) return;
+          if (!el.paused && !el.ended) {
+            this.status = el.readyState >= 3 ? 'PLAYING' : 'BUFFERING';
+          }
+        })
+        .catch((err: unknown) => {
+          this.playPending = false;
+          if (this.destroyed) return;
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'NotAllowedError') {
+            this.desiredPlaying = false;
+            this.status = 'PAUSED';
+            this.callbacks.onAutoplayBlocked?.();
+          }
+        });
+    } else {
+      this.playPending = false;
     }
   }
 
   pause(): void {
+    this.desiredPlaying = false;
     this.pendingAutoPlay = false;
+    this.playPending = false;
     const el = this.element;
     if (!el) return;
-    el.pause();
+    if (!el.paused) {
+      el.pause();
+    }
   }
 
   seekTo(seconds: number): void {
+    if (!this.currentSrc) return;
+    const target = Math.max(0, seconds);
     const el = this.element;
     if (!el) {
-      this.pendingSeekSeconds = Math.max(0, seconds);
+      this.pendingSeekSeconds = target;
       return;
     }
     if (el.readyState >= 1) {
-      el.currentTime = Math.max(0, seconds);
+      if (Math.abs(el.currentTime - target) <= 0.35) {
+        return;
+      }
+      this.isSeeking = true;
+      this.status = 'BUFFERING';
+      el.currentTime = target;
     } else {
-      this.pendingSeekSeconds = Math.max(0, seconds);
+      this.pendingSeekSeconds = target;
     }
   }
 
@@ -191,6 +306,16 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
   }
 
   getStatus(): PlayerPlaybackStatus {
+    if (this.destroyed) return 'UNSTARTED';
+    const el = this.element;
+    if (el) {
+      if ((this.isLoadingTrack || this.playPending || this.isSeeking || el.seeking) && this.desiredPlaying) {
+        return 'BUFFERING';
+      }
+      if (!el.paused && !el.ended) {
+        return el.readyState >= 3 ? 'PLAYING' : 'BUFFERING';
+      }
+    }
     return this.status;
   }
 
@@ -199,6 +324,10 @@ export class HtmlMediaPlayerAdapter implements PlayerAdapter {
     this.currentSrc = null;
     this.pendingSeekSeconds = null;
     this.pendingAutoPlay = false;
+    this.desiredPlaying = false;
+    this.playPending = false;
+    this.isSeeking = false;
+    this.isLoadingTrack = false;
     this.status = 'UNSTARTED';
     if (this.element) {
       this.element.removeAttribute('src');

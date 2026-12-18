@@ -17,7 +17,7 @@ export function SyncStatusBadge({
   onResync,
 }: SyncStatusBadgeProps) {
   const absDrift = Math.abs(driftMs);
-  const inTolerance = absDrift <= 200;
+  const inTolerance = absDrift <= 800;
 
   const statusColor =
     connectionStatus !== 'connected'
@@ -26,29 +26,39 @@ export function SyncStatusBadge({
         ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
         : 'border-sky-500/30 bg-sky-500/10 text-sky-300';
 
-  const label =
+  const compactLabel =
+    connectionStatus === 'connected'
+      ? inTolerance
+        ? 'Synced'
+        : 'Syncing'
+      : connectionStatus === 'reconnecting'
+        ? 'Reconnecting'
+        : 'Connecting';
+
+  const fullLabel =
     connectionStatus === 'connected'
       ? inTolerance
         ? `Synced · ${absDrift}ms`
-        : `Correcting · ${driftMs > 0 ? '+' : ''}${driftMs}ms`
+        : `Syncing · ${driftMs > 0 ? '+' : ''}${driftMs}ms`
       : connectionStatus === 'reconnecting'
         ? 'Reconnecting...'
         : 'Connecting...';
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
       <div
-        className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${statusColor}`}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 tabular-nums ${statusColor}`}
         title={`RTT: ${rttMs ?? '-'}ms | Clock offset: ${clockOffsetMs}ms | Drift: ${driftMs}ms`}
       >
         {connectionStatus === 'connected' ? (
-          <Wifi className="h-3.5 w-3.5" />
+          <Wifi className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
         ) : (
-          <WifiOff className="h-3.5 w-3.5" />
+          <WifiOff className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
         )}
-        <span className="font-mono">{label}</span>
+        <span className="font-mono sm:hidden">{compactLabel}</span>
+        <span className="hidden sm:inline font-mono">{fullLabel}</span>
         {rttMs !== null && connectionStatus === 'connected' && (
-          <span className="hidden md:inline text-[11px] opacity-75 font-mono">
+          <span className="hidden xl:inline text-[11px] opacity-75 font-mono">
             · RTT {rttMs}ms
           </span>
         )}
@@ -58,10 +68,11 @@ export function SyncStatusBadge({
         type="button"
         onClick={onResync}
         title="Force resynchronize with room"
-        className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] px-2.5 py-1 text-xs text-zinc-300 hover:text-white transition"
+        aria-label="Resync playback"
+        className="inline-flex h-8 w-8 sm:h-auto sm:w-auto items-center justify-center gap-1 rounded-full border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.1] sm:px-2.5 sm:py-1 text-xs text-zinc-300 hover:text-white transition whitespace-nowrap shrink-0"
       >
-        <RefreshCw className="h-3 w-3" />
-        <span className="hidden sm:inline">Resync</span>
+        <RefreshCw className="h-3.5 w-3.5 sm:h-3 sm:w-3 shrink-0" />
+        <span className="hidden md:inline">Resync</span>
       </button>
     </div>
   );

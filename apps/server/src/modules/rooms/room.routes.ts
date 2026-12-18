@@ -158,7 +158,7 @@ roomRouter.get(
       const roomId = parseRoomId(req.params.roomId);
       await roomService.requireRoomAccess(roomId, req.user!.sub);
       const fileId = req.params.fileId ?? '';
-      const result = mediaService.createSignedStreamUrl(roomId, fileId);
+      const result = await mediaService.createSignedStreamUrl(roomId, fileId);
       res.json(result);
     } catch (err) {
       next(err);

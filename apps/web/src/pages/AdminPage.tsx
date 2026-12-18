@@ -657,7 +657,7 @@ export function AdminPage() {
           </div>
 
           {activeTab !== 'users' ? (
-            <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-obsidian-900 p-1 self-start">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-obsidian-900 p-1 self-start">
               {(
                 [
                   { id: 'all', label: 'All Rooms' },
@@ -681,7 +681,7 @@ export function AdminPage() {
               ))}
             </div>
           ) : (
-            <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-obsidian-900 p-1 self-start">
+            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-obsidian-900 p-1 self-start">
               {(
                 [
                   { id: 'all', label: 'All People' },
@@ -911,7 +911,7 @@ export function AdminPage() {
                     </div>
 
                     {confirmRoomAction?.roomId === selectedRoom.id && (
-                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 flex items-center justify-between gap-2">
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <span className="text-xs text-rose-200">
                           {confirmRoomAction.mode === 'delete'
                             ? 'Permanently delete this room, queue, chat, and files?'
@@ -1255,7 +1255,7 @@ export function AdminPage() {
                       onSubmit={(e) => void handleSaveRoomSettings(e, selectedRoom.id)}
                       className="space-y-3 text-xs"
                     >
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label
                             htmlFor="admin-edit-capacity"

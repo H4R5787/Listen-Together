@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/coverage
+.git
+.env
+.env.*
+!.env.example
+.data
+uploads
+playwright-report
+test-results
+.playwright-cli
+*.log
+*.tsbuildinfo

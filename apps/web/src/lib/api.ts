@@ -194,6 +194,41 @@ export const api = {
     );
   },
 
+  async uploadPlaylistMedia(file: File, durationMs?: number | null) {
+    const token = useAuthStore.getState().token;
+    const headers = new Headers();
+    headers.set('Content-Type', file.type || 'application/octet-stream');
+    headers.set('X-File-Name', encodeURIComponent(file.name));
+    if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) {
+      headers.set('X-Duration-Ms', String(Math.round(durationMs)));
+    }
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    const res = await fetch(`${API_BASE}/api/playlists/media`, {
+      method: 'POST',
+      headers,
+      body: file,
+      credentials: 'include',
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const code = data?.error?.code ?? 'INTERNAL_ERROR';
+      const message = data?.error?.message ?? `Upload failed (${res.status})`;
+      if (res.status === 401) {
+        useAuthStore.getState().clearSession();
+      }
+      throw new ApiError(res.status, code, message);
+    }
+
+    return data as {
+      track: MusicSearchResult;
+      media: { fileId: string; kind: 'audio' | 'video'; mimeType: string; sizeBytes: number };
+    };
+  },
+
   createRoom(input: {
     name: string;
     privacy: RoomPrivacy;

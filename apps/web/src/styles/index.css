@@ -9,6 +9,11 @@
     min-height: 100%;
   }
 
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -72,4 +77,3 @@
     animation-duration: 1.4s;
   }
 }
-

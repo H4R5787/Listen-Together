@@ -13,8 +13,9 @@ let clients: RedisClients | null = null;
 
 export function createRedisClient(name: string): Redis {
   const client = new Redis(env.REDIS_URL ?? 'redis://localhost:6379', {
+    family: 0,
     maxRetriesPerRequest: 1,
-    connectTimeout: 1500,
+    connectTimeout: 3000,
     enableReadyCheck: true,
     lazyConnect: true,
     retryStrategy() {
@@ -38,7 +39,7 @@ export async function getRedisClients(): Promise<RedisClients | null> {
   }
 
   if (!clients) {
-    const reachable = await probeUrlTcp(env.REDIS_URL, 6379);
+    const reachable = await probeUrlTcp(env.REDIS_URL, 6379, 2000);
     if (!reachable) {
       logger.info('[AI Studio] Redis server not reachable — using in-memory state');
       return null;

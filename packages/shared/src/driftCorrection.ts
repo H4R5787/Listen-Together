@@ -4,6 +4,8 @@ export interface DriftConfig {
   largeDriftMs: number;
   seekCooldownMs: number;
   largeDriftDebounceMs: number;
+  playRetryCooldownMs: number;
+  resyncSeekThresholdMs: number;
   supportsFinePlaybackRate: boolean;
   minConsecutiveDriftSamples: number;
 }
@@ -14,6 +16,8 @@ export const DEFAULT_DRIFT_CONFIG: DriftConfig = {
   largeDriftMs: 1500,
   seekCooldownMs: 3000,
   largeDriftDebounceMs: 1000,
+  playRetryCooldownMs: 2500,
+  resyncSeekThresholdMs: 1500,
   supportsFinePlaybackRate: false,
   minConsecutiveDriftSamples: 2,
 };
@@ -28,6 +32,7 @@ export interface DriftEvaluationInput {
   currentPlaybackRate: number;
   nowMs: number;
   lastSeekAtMs: number;
+  lastPlayAttemptAtMs?: number;
   consecutiveDriftCount: number;
   config?: Partial<DriftConfig>;
 }
@@ -68,13 +73,13 @@ export function evaluateDrift(input: DriftEvaluationInput): DriftEvaluationResul
   // Paused authoritative state: ensure client pauses and aligns position if noticeably off.
   if (!input.isPlaying) {
     const needsPause = input.actualIsPlaying;
-    const needsPositionSync = absDriftMs > Math.max(cfg.toleranceMs, 250);
+    const needsPositionSync = absDriftMs > Math.max(cfg.toleranceMs, 400);
     if (needsPause || needsPositionSync) {
       return {
         action: 'PAUSE_AND_SYNC',
         driftMs,
         absDriftMs,
-        targetPositionMs: input.expectedPositionMs,
+        targetPositionMs: needsPositionSync ? input.expectedPositionMs : undefined,
         nextConsecutiveDriftCount: 0,
       };
     }
@@ -95,23 +100,38 @@ export function evaluateDrift(input: DriftEvaluationInput): DriftEvaluationResul
     };
   }
 
-  // Authoritative state is playing, but player is buffering — wait for playback to resume.
+  // Authoritative state is playing, but player is loading/seeking/buffering — wait cleanly.
   if (input.isBuffering) {
     return {
       action: 'NONE',
       driftMs,
       absDriftMs,
-      nextConsecutiveDriftCount: input.consecutiveDriftCount,
+      nextConsecutiveDriftCount: 0,
     };
   }
 
   // Authoritative state is playing, but local player is paused/cued.
+  // Respect a cooldown so slow mobile/network loads aren't repeatedly aborted by play/seek loops.
   if (!input.actualIsPlaying) {
+    const lastPlayAt = input.lastPlayAttemptAtMs ?? 0;
+    if (lastPlayAt > 0 && input.nowMs - lastPlayAt < cfg.playRetryCooldownMs) {
+      return {
+        action: 'NONE',
+        driftMs,
+        absDriftMs,
+        nextConsecutiveDriftCount: 0,
+      };
+    }
+
+    const needsSeek =
+      absDriftMs >= Math.max(cfg.largeDriftMs, cfg.resyncSeekThresholdMs) &&
+      input.nowMs - input.lastSeekAtMs >= cfg.largeDriftDebounceMs;
+
     return {
       action: 'PLAY_AND_SEEK',
       driftMs,
       absDriftMs,
-      targetPositionMs: input.expectedPositionMs,
+      targetPositionMs: needsSeek ? input.expectedPositionMs : undefined,
       nextConsecutiveDriftCount: 0,
     };
   }
@@ -135,7 +155,7 @@ export function evaluateDrift(input: DriftEvaluationInput): DriftEvaluationResul
     };
   }
 
-  // Large drift: immediate seek (with short debounce to prevent rapid seek loops).
+  // Large drift: immediate seek (with debounce to prevent rapid seek/buffer loops).
   if (absDriftMs >= cfg.largeDriftMs) {
     if (input.nowMs - input.lastSeekAtMs >= cfg.largeDriftDebounceMs) {
       return {
@@ -154,7 +174,7 @@ export function evaluateDrift(input: DriftEvaluationInput): DriftEvaluationResul
     };
   }
 
-  // Small drift (toleranceMs < absDriftMs <= smallDriftMaxMs): use rate adjustment if supported.
+  // Small drift (toleranceMs < absDriftMs <= smallDriftMaxMs): use smooth rate adjustment if supported.
   if (cfg.supportsFinePlaybackRate && absDriftMs <= cfg.smallDriftMaxMs) {
     // If behind (driftMs < 0), speed up slightly; if ahead (driftMs > 0), slow down slightly.
     const targetRate = driftMs < 0 ? 1.04 : 0.96;

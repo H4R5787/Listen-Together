@@ -13,6 +13,7 @@ import {
 } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AppError } from '../../utils/errors.js';
+import { MAX_UPLOAD_BYTES, mediaService } from '../music/media.service.js';
 import { playlistService } from './playlist.service.js';
 
 export const playlistRouter = Router();
@@ -27,6 +28,52 @@ const playlistTrackParamsSchema = z.object({
 });
 
 playlistRouter.use(requireAuth, requireRegisteredAccount);
+
+playlistRouter.post('/media', async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const contentLengthHeader = Number(req.header('content-length'));
+    if (Number.isFinite(contentLengthHeader) && contentLengthHeader > MAX_UPLOAD_BYTES) {
+      throw new AppError(413, 'INVALID_INPUT', 'Uploaded file exceeds the 500 MB size limit');
+    }
+
+    const rawHeaderName = req.header('x-file-name') ?? '';
+    let originalFilename = 'media';
+    if (rawHeaderName) {
+      try {
+        originalFilename = decodeURIComponent(rawHeaderName);
+      } catch {
+        originalFilename = rawHeaderName;
+      }
+    }
+
+    const rawDuration = req.header('x-duration-ms');
+    const parsedDuration =
+      rawDuration !== undefined && rawDuration !== '' ? Number(rawDuration) : null;
+
+    const { track, record } = await mediaService.saveUploadedMediaStream({
+      roomId: null,
+      ownerId: req.user!.sub,
+      uploadedById: req.user!.sub,
+      uploadedByName: req.user!.displayName,
+      originalFilename,
+      contentType: req.header('content-type') ?? '',
+      stream: req,
+      durationMs: Number.isFinite(parsedDuration) ? parsedDuration : null,
+    });
+
+    res.status(201).json({
+      track,
+      media: {
+        fileId: record.fileId,
+        kind: record.kind,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 playlistRouter.get('/', async (req: AuthenticatedRequest, res, next) => {
   try {

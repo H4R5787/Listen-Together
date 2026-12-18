@@ -1,11 +1,15 @@
 import { generateKeyPairSync } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { env } from '../config/env.js';
 import { clearFirebaseCertCache } from '../modules/auth/firebaseToken.js';
+import { mediaService } from '../modules/music/media.service.js';
 import { playlistService } from '../modules/playlists/playlist.service.js';
+import { queueService } from '../modules/queue/queue.service.js';
 
 describe('Registered Account Playlists & Firebase Auth Exchange', () => {
   const originalFetch = globalThis.fetch;
@@ -41,6 +45,7 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
     vi.restoreAllMocks();
     clearFirebaseCertCache();
     playlistService.clearMemoryForTest();
+    mediaService.clearMemoryForTest();
     globalThis.fetch = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ 'test-kid-1': publicKey }), {
         status: 200,
@@ -56,6 +61,7 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
     globalThis.fetch = originalFetch;
     clearFirebaseCertCache();
     playlistService.clearMemoryForTest();
+    mediaService.clearMemoryForTest();
   });
 
   it('blocks unauthenticated callers and guest listeners from storing or listing playlists', async () => {
@@ -214,5 +220,155 @@ describe('Registered Account Playlists & Firebase Auth Exchange', () => {
       .set('Authorization', `Bearer ${tokenA}`);
     expect(deleteRes.status).toBe(200);
     expect(deleteRes.body).toEqual({ deleted: true });
+  });
+
+  it('allows registered accounts to upload MP3/MP4 files to playlists and stream them in rooms while blocking guests and other users', async () => {
+    const app = createApp();
+    const createdFilePaths: string[] = [];
+
+    try {
+      const guestRes = await request(app)
+        .post('/api/auth/guest')
+        .send({ displayName: 'Guest Uploader' });
+      const guestToken = guestRes.body.token as string;
+
+      const mp3Buffer = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00]);
+      const mp4Buffer = Buffer.from([
+        0x00, 0x00, 0x00, 0x18,
+        0x66, 0x74, 0x79, 0x70, // ftyp
+        0x6d, 0x70, 0x34, 0x32, // mp42
+        0x00, 0x00, 0x00, 0x00,
+      ]);
+
+      // Guests and unauthenticated users cannot upload to /api/playlists/media
+      const unauthUpload = await request(app)
+        .post('/api/playlists/media')
+        .set('Content-Type', 'audio/mpeg')
+        .set('X-File-Name', 'song.mp3')
+        .send(mp3Buffer);
+      expect(unauthUpload.status).toBe(401);
+
+      const guestUpload = await request(app)
+        .post('/api/playlists/media')
+        .set('Authorization', `Bearer ${guestToken}`)
+        .set('Content-Type', 'audio/mpeg')
+        .set('X-File-Name', 'song.mp3')
+        .send(mp3Buffer);
+      expect(guestUpload.status).toBe(403);
+
+      // Sign in User A and User B
+      const authARes = await request(app)
+        .post('/api/auth/firebase')
+        .send({
+          idToken: signMockFirebaseIdToken({
+            sub: 'firebase-upload-owner',
+            email: 'owner@example.com',
+            name: 'Media Owner',
+          }),
+        });
+      expect(authARes.status).toBe(200);
+      const tokenA = authARes.body.token as string;
+      const userAId = authARes.body.user.id as string;
+
+      const authBRes = await request(app)
+        .post('/api/auth/firebase')
+        .send({
+          idToken: signMockFirebaseIdToken({
+            sub: 'firebase-other-user',
+            email: 'other@example.com',
+            name: 'Other User',
+          }),
+        });
+      expect(authBRes.status).toBe(200);
+      const tokenB = authBRes.body.token as string;
+      const userBId = authBRes.body.user.id as string;
+
+      // Rejects spoofed/invalid file signature
+      const invalidUpload = await request(app)
+        .post('/api/playlists/media')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('Content-Type', 'audio/mpeg')
+        .set('X-File-Name', 'not-an-mp3.mp3')
+        .send(Buffer.from('plain text masquerading as mp3'));
+      expect(invalidUpload.status).toBe(400);
+
+      // Upload valid MP3 and MP4
+      const mp3Upload = await request(app)
+        .post('/api/playlists/media')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('Content-Type', 'audio/mpeg')
+        .set('X-File-Name', encodeURIComponent('sunset-beats.mp3'))
+        .set('X-Duration-Ms', '95000')
+        .send(mp3Buffer);
+      expect(mp3Upload.status).toBe(201);
+      expect(mp3Upload.body.track.provider).toBe('UPLOAD');
+      expect(mp3Upload.body.track.title).toBe('sunset-beats');
+      expect(mp3Upload.body.track.durationMs).toBe(95000);
+      createdFilePaths.push(path.resolve(process.cwd(), 'uploads', mp3Upload.body.media.fileId));
+
+      const mp4Upload = await request(app)
+        .post('/api/playlists/media')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('Content-Type', 'video/mp4')
+        .set('X-File-Name', encodeURIComponent('concert-clip.mp4'))
+        .send(mp4Buffer);
+      expect(mp4Upload.status).toBe(201);
+      expect(mp4Upload.body.media.kind).toBe('video');
+      createdFilePaths.push(path.resolve(process.cwd(), 'uploads', mp4Upload.body.media.fileId));
+
+      // Save both uploaded tracks into User A's playlist
+      const createPlaylistRes = await request(app)
+        .post('/api/playlists')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({
+          name: 'Local Uploads Mix',
+          tracks: [mp3Upload.body.track, mp4Upload.body.track],
+        });
+      expect(createPlaylistRes.status).toBe(201);
+      expect(createPlaylistRes.body.playlist.trackCount).toBe(2);
+
+      // User B cannot attach User A's private upload to User B's playlist
+      const userBPlaylist = await request(app)
+        .post('/api/playlists')
+        .set('Authorization', `Bearer ${tokenB}`)
+        .send({
+          name: 'Stolen',
+          tracks: [mp3Upload.body.track],
+        });
+      expect(userBPlaylist.status).toBe(403);
+
+      // User B cannot queue User A's private upload into User B's room
+      const roomBRes = await request(app)
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${tokenB}`)
+        .send({ name: 'Other Room', privacy: 'PRIVATE', queueMode: 'FCFS' });
+      expect(roomBRes.status).toBe(201);
+      await expect(
+        queueService.addTrack(roomBRes.body.room.id, userBId, mp3Upload.body.track, null),
+      ).rejects.toThrow();
+
+      // User A creates a room and queues their uploaded playlist tracks cleanly
+      const roomARes = await request(app)
+        .post('/api/rooms')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send({ name: 'Upload Party', privacy: 'PRIVATE', queueMode: 'FCFS' });
+      expect(roomARes.status).toBe(201);
+      const roomAId = roomARes.body.room.id as string;
+
+      const queued = await queueService.addTrack(roomAId, userAId, mp3Upload.body.track, null);
+      expect(queued.queue).toHaveLength(1);
+
+      const urlRes = await request(app)
+        .get(`/api/rooms/${roomAId}/media/${encodeURIComponent(mp3Upload.body.media.fileId)}/url`)
+        .set('Authorization', `Bearer ${tokenA}`);
+      expect(urlRes.status).toBe(200);
+      expect(urlRes.body.streamUrl).toContain(`/api/music/stream/${roomAId}/`);
+
+      const streamRes = await request(app).get(urlRes.body.streamUrl);
+      expect(streamRes.status).toBe(200);
+      expect(Buffer.from(streamRes.body)).toEqual(mp3Buffer);
+    } finally {
+      await Promise.all(createdFilePaths.map((p) => fs.unlink(p).catch(() => undefined)));
+    }
   });
 });
