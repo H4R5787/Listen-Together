@@ -34,6 +34,7 @@ vi.mock('../lib/firebase', () => ({
   signInWithFirebaseEmail: (...args: unknown[]) => mockSignInWithFirebaseEmail(...args),
   signUpWithFirebaseEmail: (...args: unknown[]) => mockSignUpWithFirebaseEmail(...args),
   signInWithFirebaseGoogle: (...args: unknown[]) => mockSignInWithFirebaseGoogle(...args),
+  consumeFirebaseRedirectResult: () => Promise.resolve(null),
   signOutFirebase: (...args: unknown[]) => mockSignOutFirebase(...args),
   subscribeToFirebaseAuth: () => () => undefined,
   isFirebaseInvalidCredentialError: (err: unknown) => {
@@ -377,7 +378,99 @@ describe('Navbar & LoginPage Firebase Authentication', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not finish syncing your account session. Please try again.',
     );
+    expect(mockSignOutFirebase).toHaveBeenCalledTimes(1);
+    expect(useFirebaseAuthStore.getState().firebaseUser).toBeNull();
     expect(screen.queryByText('Dashboard Loaded')).not.toBeInTheDocument();
+  });
+
+  it('automatically redirects already-authenticated Google users from /login to /dashboard', async () => {
+    useAuthStore.getState().setSession(
+      {
+        id: 'acc-existing',
+        displayName: 'Harsh',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: '2026-12-16T00:00:00.000Z',
+      },
+      'existing-account-jwt',
+    );
+    useFirebaseAuthStore.getState().setFirebaseUser({
+      uid: 'fb-existing-1',
+      email: 'harsh902888@gmail.com',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<div>Dashboard Loaded</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Dashboard Loaded')).toBeInTheDocument();
+  });
+
+  it('respects safe internal ?redirect= targets after Google sign-in and blocks external open redirects', async () => {
+    useAuthStore.getState().setSession(
+      {
+        id: 'acc-existing-2',
+        displayName: 'Harsh',
+        avatarUrl: null,
+        isGuest: false,
+        createdAt: '2026-12-16T00:00:00.000Z',
+      },
+      'existing-account-jwt-2',
+    );
+    useFirebaseAuthStore.getState().setFirebaseUser({
+      uid: 'fb-existing-2',
+      email: 'harsh902888@gmail.com',
+    });
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/login?redirect=/profile']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<div>Dashboard Loaded</div>} />
+          <Route path="/profile" element={<div>Playlists Profile Loaded</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Playlists Profile Loaded')).toBeInTheDocument();
+    unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/login?redirect=https://evil.example/steal']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<div>Dashboard Loaded</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Dashboard Loaded')).toBeInTheDocument();
+  });
+
+  it('handles popup-to-redirect fallback gracefully without premature error', async () => {
+    mockSignInWithFirebaseGoogle.mockResolvedValueOnce({ status: 'redirecting' });
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<div>Dashboard Loaded</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const googleBtn = await screen.findByRole('button', { name: /Continue with Google/i });
+    fireEvent.click(googleBtn);
+
+    await waitFor(() => {
+      expect(mockSignInWithFirebaseGoogle).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('handles Google popup close quietly and surfaces provider errors', async () => {

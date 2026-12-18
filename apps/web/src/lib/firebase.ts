@@ -3,11 +3,13 @@ import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import {
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Unsubscribe,
   type User,
@@ -109,6 +111,9 @@ export function formatFirebaseGoogleError(err: unknown): string {
   if (code === 'auth/account-exists-with-different-credential') {
     return 'An account already exists with this email using a different sign-in method.';
   }
+  if (code === 'auth/web-storage-unsupported') {
+    return 'Browser storage is blocked or unsupported. Please enable cookies/storage and try again.';
+  }
   if (code === 'auth/network-request-failed') {
     return 'Network error while connecting to Google. Please try again.';
   }
@@ -121,6 +126,11 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export type FirebaseSignInResult =
   | { status: 'verified'; user: User }
   | { status: 'unverified'; email: string };
+
+export type FirebaseGoogleSignInResult =
+  | FirebaseSignInResult
+  | { status: 'redirecting' }
+  | null;
 
 export async function signInWithFirebaseEmail(
   email: string,
@@ -161,28 +171,50 @@ export async function signUpWithFirebaseEmail(
   };
 }
 
-export async function signInWithFirebaseGoogle(): Promise<FirebaseSignInResult | null> {
+async function normalizeVerifiedUserResult(user: User): Promise<FirebaseSignInResult> {
+  if (!user.emailVerified && typeof user.reload === 'function') {
+    await user.reload().catch(() => undefined);
+  }
+  if (!user.emailVerified) {
+    await sendEmailVerification(user).catch(() => undefined);
+    await signOut(auth);
+    return {
+      status: 'unverified',
+      email: user.email ?? '',
+    };
+  }
+  return {
+    status: 'verified',
+    user,
+  };
+}
+
+export async function signInWithFirebaseGoogle(): Promise<FirebaseGoogleSignInResult> {
   try {
     const credential = await signInWithPopup(auth, googleProvider);
-    if (!credential.user.emailVerified) {
-      await sendEmailVerification(credential.user).catch(() => undefined);
-      await signOut(auth);
-      return {
-        status: 'unverified',
-        email: credential.user.email ?? '',
-      };
-    }
-    return {
-      status: 'verified',
-      user: credential.user,
-    };
+    return await normalizeVerifiedUserResult(credential.user);
   } catch (err) {
     const code = getFirebaseErrorCode(err);
     if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
       return null;
     }
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return { status: 'redirecting' };
+    }
     throw err;
   }
+}
+
+export async function consumeFirebaseRedirectResult(): Promise<FirebaseSignInResult | null> {
+  const credential = await getRedirectResult(auth);
+  if (!credential?.user) {
+    return null;
+  }
+  return normalizeVerifiedUserResult(credential.user);
 }
 
 export async function signOutFirebase(): Promise<void> {

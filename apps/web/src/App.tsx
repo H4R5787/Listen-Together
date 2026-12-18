@@ -24,7 +24,11 @@ function DashboardRoute() {
   const authInitialized = useFirebaseAuthStore((s) => s.authInitialized);
 
   if (!authInitialized) {
-    return <div className="min-h-screen bg-obsidian-950" />;
+    return (
+      <div className="min-h-screen bg-obsidian-950 flex items-center justify-center text-sm text-zinc-400">
+        Restoring your session...
+      </div>
+    );
   }
 
   if (!firebaseUser) {

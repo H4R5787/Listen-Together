@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { AdminAuthStatusDTO } from '@listen-together/shared';
-import { Headphones, Lock, MailCheck, ShieldCheck, UserPlus } from 'lucide-react';
+import { Headphones, Loader2, Lock, MailCheck, ShieldCheck, UserPlus } from 'lucide-react';
 import { Navbar } from '../components/layout/Navbar';
 import { api } from '../lib/api';
 import {
@@ -11,24 +11,68 @@ import {
   isFirebaseInvalidCredentialError,
   signInWithFirebaseEmail,
   signInWithFirebaseGoogle,
+  signOutFirebase,
   signUpWithFirebaseEmail,
 } from '../lib/firebase';
 import { useAdminStore } from '../stores/adminStore';
 import { useAuthStore } from '../stores/authStore';
-import { syncBackendAccountSession, useFirebaseAuthStore } from '../stores/firebaseAuthStore';
+import {
+  ensureRegisteredBackendSession,
+  syncBackendAccountSession,
+  useFirebaseAuthStore,
+} from '../stores/firebaseAuthStore';
 
 type LoginTab = 'account' | 'guest';
 type AccountMode = 'signin' | 'signup' | 'adminSetup';
+
+function resolveSafeRedirect(
+  raw: string | null,
+  fallback: string,
+  disallowPaths: string[] = [],
+): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return fallback;
+    const path = parsed.pathname;
+    if (
+      path === '/login' ||
+      path === '/signin' ||
+      disallowPaths.some((blocked) => path === blocked || path.startsWith(`${blocked}/`))
+    ) {
+      return fallback;
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const { adminToken, adminProfile, setAdminSession, clearAdminToken } = useAdminStore();
-  const { user, setSession } = useAuthStore();
-  const { firebaseUser, setFirebaseUser, logoutFirebaseUser } = useFirebaseAuthStore();
+  const { user, token, setSession } = useAuthStore();
+  const {
+    firebaseUser,
+    authInitialized,
+    backendSyncStatus,
+    backendSyncError,
+    redirectVerificationEmail,
+    setFirebaseUser,
+    clearAuthError,
+    clearRedirectVerificationEmail,
+    logoutFirebaseUser,
+  } = useFirebaseAuthStore();
 
   const redirectTarget = searchParams.get('redirect');
+  const accountDestination = resolveSafeRedirect(redirectTarget, '/dashboard', ['/admin']);
+  const guestDestination = resolveSafeRedirect(redirectTarget, '/', ['/admin', '/dashboard', '/profile']);
 
   const [tab, setTab] = useState<LoginTab>('account');
   const [accountMode, setAccountMode] = useState<AccountMode>('signin');
@@ -79,9 +123,44 @@ export function LoginPage() {
     };
   }, [redirectTarget]);
 
+  useEffect(() => {
+    if (redirectVerificationEmail) {
+      setVerificationEmail(redirectVerificationEmail);
+      clearRedirectVerificationEmail();
+    }
+  }, [redirectVerificationEmail, clearRedirectVerificationEmail]);
+
+  const hasRegisteredAccountSession = Boolean(token) && Boolean(user && !user.isGuest);
+
+  useEffect(() => {
+    if (!authInitialized || adminToken || !firebaseUser) return;
+    if (submittingGoogle || submittingAccount) return;
+    if (backendSyncStatus === 'error') return;
+
+    if (backendSyncStatus === 'idle' && !hasRegisteredAccountSession) {
+      void ensureRegisteredBackendSession();
+      return;
+    }
+
+    if (backendSyncStatus === 'synced' || (backendSyncStatus !== 'syncing' && hasRegisteredAccountSession)) {
+      navigate(accountDestination, { replace: true });
+    }
+  }, [
+    accountDestination,
+    adminToken,
+    authInitialized,
+    backendSyncStatus,
+    firebaseUser,
+    hasRegisteredAccountSession,
+    navigate,
+    submittingAccount,
+    submittingGoogle,
+  ]);
+
   function switchAccountMode(nextMode: AccountMode) {
     setAccountMode(nextMode);
     setAccountError(null);
+    clearAuthError();
     setVerificationEmail(null);
     setPassword('');
     setConfirmPassword('');
@@ -95,15 +174,20 @@ export function LoginPage() {
     setTab('account');
     setAccountMode('signin');
     setAccountError(null);
+    clearAuthError();
     setPassword('');
   }
 
   async function handleGoogleSignIn() {
     setAccountError(null);
+    clearAuthError();
     setSubmittingGoogle(true);
     try {
       const result = await signInWithFirebaseGoogle();
       if (!result) return;
+      if (result.status === 'redirecting') {
+        return;
+      }
       if (result.status === 'unverified') {
         setFirebaseUser(null);
         setPassword('');
@@ -112,12 +196,15 @@ export function LoginPage() {
       }
       const synced = await syncBackendAccountSession(result.user);
       if (!synced) {
+        if (typeof signOutFirebase === 'function') {
+          await signOutFirebase().catch(() => undefined);
+        }
         setFirebaseUser(null);
         setAccountError('Could not finish syncing your account session. Please try again.');
         return;
       }
       setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-      navigate('/dashboard', { replace: true });
+      navigate(accountDestination, { replace: true });
     } catch (err) {
       setAccountError(formatFirebaseGoogleError(err));
     } finally {
@@ -223,12 +310,15 @@ export function LoginPage() {
         }
         const synced = await syncBackendAccountSession(result.user);
         if (!synced) {
+          if (typeof signOutFirebase === 'function') {
+            await signOutFirebase().catch(() => undefined);
+          }
           setFirebaseUser(null);
           setAccountError('Could not finish syncing your account session. Please try again.');
           return;
         }
         setFirebaseUser({ uid: result.user.uid, email: result.user.email });
-        navigate('/dashboard', { replace: true });
+        navigate(accountDestination, { replace: true });
         return;
       } catch (firebaseErr) {
         if (isFirebaseInvalidCredentialError(firebaseErr) && !authStatus?.setupRequired) {
@@ -263,8 +353,7 @@ export function LoginPage() {
     try {
       const res = await api.createGuestSession(trimmed);
       setSession(res.user, res.token);
-      const next = redirectTarget && redirectTarget !== '/admin' ? redirectTarget : '/';
-      navigate(next, { replace: true });
+      navigate(guestDestination, { replace: true });
     } catch (err) {
       setGuestError(err instanceof Error ? err.message : 'Could not sign in as listener');
     } finally {
@@ -275,6 +364,7 @@ export function LoginPage() {
   const isSetup = accountMode === 'adminSetup';
   const isSignUp = accountMode === 'signup';
   const canShowAdminSetupLink = Boolean(authStatus?.setupRequired) && !isSetup;
+  const displayedAccountError = accountError ?? backendSyncError;
 
   return (
     <div className="min-h-screen bg-obsidian-950 text-zinc-100 flex flex-col">
@@ -334,33 +424,71 @@ export function LoginPage() {
               </div>
             </div>
           ) : firebaseUser ? (
-            <div className="space-y-5 text-center">
-              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                <ShieldCheck className="h-6 w-6" />
-              </div>
-              <div>
-                <h1 className="text-xl font-bold text-white">Signed In</h1>
-                <p className="mt-1 text-sm text-zinc-400">
-                  Signed in as{' '}
-                  <span className="font-medium text-white">{firebaseUser.email}</span>
-                </p>
-              </div>
-              <div className="flex flex-col gap-2.5 pt-1">
-                <Link
-                  to="/dashboard"
-                  className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition"
+            backendSyncStatus === 'error' ? (
+              <div className="space-y-5 text-center">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300">
+                  <ShieldCheck className="h-6 w-6" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold text-white">Session Sync Failed</h1>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    Signed in as{' '}
+                    <span className="font-medium text-white">{firebaseUser.email}</span>
+                  </p>
+                </div>
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
                 >
-                  Go to Dashboard
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => void logoutFirebaseUser()}
-                  className="w-full rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-4 py-2.5 text-sm font-medium text-zinc-200 transition"
-                >
-                  Log Out
-                </button>
+                  {displayedAccountError ||
+                    'Could not finish syncing your account session. Please try again.'}
+                </div>
+                <div className="flex flex-col gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void ensureRegisteredBackendSession(true)}
+                    className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition"
+                  >
+                    Retry Session Sync
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void logoutFirebaseUser()}
+                    className="w-full rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-4 py-2.5 text-sm font-medium text-zinc-200 transition"
+                  >
+                    Log Out
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="space-y-5 text-center">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                  <Loader2 className="h-6 w-6 animate-spin" />
+                </div>
+                <div>
+                  <h1 className="text-xl font-bold text-white">Redirecting to Dashboard</h1>
+                  <p className="mt-1 text-sm text-zinc-400">
+                    Signed in as{' '}
+                    <span className="font-medium text-white">{firebaseUser.email}</span>
+                  </p>
+                </div>
+                <div className="flex flex-col gap-2.5 pt-1">
+                  <Link
+                    to={accountDestination}
+                    className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition"
+                  >
+                    Go to Dashboard
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void logoutFirebaseUser()}
+                    className="w-full rounded-xl border border-white/[0.1] bg-white/[0.04] hover:bg-white/[0.08] px-4 py-2.5 text-sm font-medium text-zinc-200 transition"
+                  >
+                    Log Out
+                  </button>
+                </div>
+              </div>
+            )
           ) : (
             <>
               <div className="flex items-center gap-3">
@@ -584,12 +712,12 @@ export function LoginPage() {
                       </div>
                     )}
 
-                    {accountError && (
+                    {displayedAccountError && (
                       <div
                         role="alert"
                         className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
                       >
-                        {accountError}
+                        {displayedAccountError}
                       </div>
                     )}
 

@@ -93,6 +93,7 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
       algorithms: ['RS256'],
       audience: projectId,
       issuer: `https://securetoken.google.com/${projectId}`,
+      clockTolerance: 60,
     });
     if (typeof verified !== 'object' || verified === null) {
       throw new Error('Invalid payload');

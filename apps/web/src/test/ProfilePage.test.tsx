@@ -66,6 +66,8 @@ vi.mock('../lib/firebase', () => ({
       return mockCurrentUser;
     },
   },
+  consumeFirebaseRedirectResult: () => Promise.resolve(null),
+  formatFirebaseGoogleError: () => 'Unable to sign in with Google.',
   signOutFirebase: vi.fn().mockResolvedValue(undefined),
   subscribeToFirebaseAuth: () => () => undefined,
 }));

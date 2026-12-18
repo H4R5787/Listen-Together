@@ -17,6 +17,16 @@ import { verifyFirebaseIdToken } from './firebaseToken.js';
 
 export const authRouter = Router();
 
+function getSessionCookieOptions(includeMaxAge = true) {
+  return {
+    httpOnly: true,
+    sameSite: env.COOKIE_SECURE ? ('none' as const) : ('lax' as const),
+    secure: env.COOKIE_SECURE,
+    ...(env.COOKIE_SECURE ? { partitioned: true } : {}),
+    ...(includeMaxAge ? { maxAge: 7 * 24 * 60 * 60 * 1000 } : {}),
+  };
+}
+
 authRouter.post(
   '/guest',
   optionalAuth,
@@ -25,12 +35,7 @@ authRouter.post(
     try {
       const result = await authService.createOrUpdateGuest(req.user?.sub, req.body);
 
-      res.cookie(SESSION_COOKIE_NAME, result.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: env.COOKIE_SECURE,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions(true));
 
       res.status(200).json(result);
     } catch (err) {
@@ -47,12 +52,7 @@ authRouter.post(
       const verified = await verifyFirebaseIdToken(req.body.idToken);
       const result = await authService.exchangeFirebaseUser(verified, req.body.displayName);
 
-      res.cookie(SESSION_COOKIE_NAME, result.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: env.COOKIE_SECURE,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions(true));
 
       res.status(200).json(result);
     } catch (err) {
@@ -69,12 +69,7 @@ authRouter.patch(
     try {
       const result = await authService.updateDisplayName(req.user!.sub, req.body.displayName);
 
-      res.cookie(SESSION_COOKIE_NAME, result.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: env.COOKIE_SECURE,
-        maxAge: 7 * 24 * 60 * 60 * 1000,
-      });
+      res.cookie(SESSION_COOKIE_NAME, result.token, getSessionCookieOptions(true));
 
       res.status(200).json(result);
     } catch (err) {
@@ -84,11 +79,7 @@ authRouter.patch(
 );
 
 authRouter.post('/logout', (_req, res) => {
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: env.COOKIE_SECURE,
-  });
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(false));
   res.status(200).json({ ok: true });
 });
 
