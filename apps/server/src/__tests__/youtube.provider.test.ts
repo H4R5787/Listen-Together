@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   extractYouTubeVideoId,
+  parseDurationTextMs,
   parseIso8601DurationMs,
   YouTubeMusicProvider,
 } from '../modules/music/youtube.provider.js';
@@ -11,6 +12,12 @@ describe('YouTubeMusicProvider helpers', () => {
     expect(parseIso8601DurationMs('PT1H2M3S')).toBe(3_723_000);
     expect(parseIso8601DurationMs('PT45S')).toBe(45_000);
     expect(parseIso8601DurationMs('INVALID')).toBeNull();
+  });
+
+  it('parses clock-format durations into milliseconds', () => {
+    expect(parseDurationTextMs('3:31')).toBe(211_000);
+    expect(parseDurationTextMs('1:02:03')).toBe(3_723_000);
+    expect(parseDurationTextMs('LIVE')).toBeNull();
   });
 
   it('extracts 11-char video IDs from various YouTube URLs', () => {
@@ -94,6 +101,137 @@ describe('YouTubeMusicProvider search', () => {
       title: 'Midnight Drive',
       artist: 'Synth Channel',
       durationMs: 250_000,
+      isEmbeddable: true,
+    });
+  });
+
+  it('falls back to web search and cools down after 429 rateLimitExceeded', async () => {
+    const mockInitialData = {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      {
+                        videoRenderer: {
+                          videoId: 'pn7-ZM81hQM',
+                          title: { runs: [{ text: 'Pyari Amaanat' }] },
+                          ownerText: { runs: [{ text: 'Arpit Bala' }] },
+                          lengthText: { simpleText: '3:31' },
+                          thumbnail: {
+                            thumbnails: [
+                              { url: 'https://i.ytimg.com/vi/pn7-ZM81hQM/hqdefault.jpg' },
+                            ],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+    const mockHtml = `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`;
+
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({
+          error: {
+            code: 429,
+            message: 'Quota exceeded',
+            errors: [{ reason: 'rateLimitExceeded' }],
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => mockHtml,
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        text: async () => mockHtml,
+      } as Response);
+
+    const provider = new YouTubeMusicProvider('test-api-key', 'IN');
+    const first = await provider.search('Pyari Amaanat', 10);
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      providerTrackId: 'pn7-ZM81hQM',
+      title: 'Pyari Amaanat',
+      artist: 'Arpit Bala',
+      durationMs: 211_000,
+    });
+
+    // Second search during cooldown skips googleapis.com/youtube/v3/search directly
+    const second = await provider.search('Pyari Amaanat', 10);
+    expect(second).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[2]?.[0])).toContain('youtube.com/results');
+  });
+
+  it('throws 429 when API quota is exceeded and fallback returns no results', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({
+          error: {
+            code: 429,
+            message: 'Quota exceeded',
+            errors: [{ reason: 'rateLimitExceeded' }],
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () => '',
+      } as Response);
+
+    const provider = new YouTubeMusicProvider('test-api-key', 'US');
+    await expect(provider.search('unknown query')).rejects.toMatchObject({
+      statusCode: 429,
+      code: 'MUSIC_PROVIDER_ERROR',
+    });
+  });
+
+  it('falls back to oEmbed in getTrackById when videos.list returns 429', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        json: async () => ({
+          error: {
+            code: 429,
+            message: 'Quota exceeded',
+            errors: [{ reason: 'rateLimitExceeded' }],
+          },
+        }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          title: 'Pyari Amaanat',
+          author_name: 'Arpit Bala',
+          thumbnail_url: 'https://i.ytimg.com/vi/pn7-ZM81hQM/hqdefault.jpg',
+        }),
+      } as Response);
+
+    const provider = new YouTubeMusicProvider('test-api-key', 'US');
+    const track = await provider.getTrackById('pn7-ZM81hQM');
+    expect(track).toMatchObject({
+      providerTrackId: 'pn7-ZM81hQM',
+      title: 'Pyari Amaanat',
+      artist: 'Arpit Bala',
       isEmbeddable: true,
     });
   });

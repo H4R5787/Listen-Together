@@ -252,12 +252,12 @@ describe('SearchAndQueuePanel', () => {
     expect(screen.queryByRole('listbox', { name: /Search keyword suggestions/i })).not.toBeInTheDocument();
   });
 
-  it('keeps keyword suggestions visible while typing and after pausing on partial queries like kal', async () => {
+  it('shows keyword suggestions while typing partial queries without firing searchMusic until submitted', async () => {
     const user = userEvent.setup();
     vi.spyOn(api, 'suggestMusicKeywords').mockResolvedValue({
       suggestions: ['kalyani song', 'kalyani dance'],
     });
-    vi.spyOn(api, 'searchMusic').mockResolvedValue({
+    const searchSpy = vi.spyOn(api, 'searchMusic').mockResolvedValue({
       results: [
         {
           provider: 'YOUTUBE',
@@ -291,11 +291,19 @@ describe('SearchAndQueuePanel', () => {
     const searchInput = screen.getByLabelText(/Search music or paste YouTube URL/i);
     await user.type(searchInput, 'kal');
 
-    // Immediate suggestions show even before network response and remain visible after auto-search
+    // Immediate keyword suggestions show without burning YouTube search quota
     expect(screen.getByRole('listbox', { name: /Search keyword suggestions/i })).toBeInTheDocument();
     expect(await screen.findByRole('option', { name: /kalyani song/i })).toBeInTheDocument();
-    expect(await screen.findByText(/Video Results \(1\)/i, {}, { timeout: 2000 })).toBeInTheDocument();
-    expect(screen.getByRole('listbox', { name: /Search keyword suggestions/i })).toBeInTheDocument();
+
+    // Wait past the old debounce window to prove auto-search does NOT fire while typing
+    await new Promise((r) => setTimeout(r, 550));
+    expect(searchSpy).not.toHaveBeenCalled();
+
+    // Explicit Search submit runs searchMusic once
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    expect(searchSpy).toHaveBeenCalledTimes(1);
+    expect(searchSpy).toHaveBeenCalledWith('kal', 10);
+    expect(await screen.findByText(/Video Results \(1\)/i)).toBeInTheDocument();
   });
 });
 

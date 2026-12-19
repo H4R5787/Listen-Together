@@ -82,7 +82,7 @@ export function LandingPage() {
             </h1>
 
             <p className="mx-auto mt-6 max-w-2xl text-base sm:text-lg text-zinc-400 leading-relaxed">
-              Listen Together creates a private shared audio room where friends across cities or
+              Flga creates a private shared audio room where friends across cities or
               time zones listen to the exact same track at the exact same moment—with a shared
               queue, live reactions, and server-authoritative sync.
             </p>
@@ -168,7 +168,7 @@ export function LandingPage() {
       </main>
 
       <footer className="border-t border-white/[0.06] py-6 text-center text-xs text-zinc-500">
-        Listen Together — Real-Time Shared Music Rooms
+        Flga — Real-Time Shared Music Rooms
       </footer>
     </div>
   );

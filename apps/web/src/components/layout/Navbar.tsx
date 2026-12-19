@@ -49,7 +49,7 @@ export function Navbar() {
               <Headphones className="h-5 w-5" />
             </div>
             <span className="text-sm sm:text-base font-semibold tracking-tight text-white whitespace-nowrap">
-              Listen Together
+              Flga
             </span>
           </Link>
 

@@ -33,7 +33,7 @@ async function bootstrap(): Promise<void> {
   );
 
   httpServer.listen(env.PORT, '0.0.0.0', () => {
-    logger.info({ port: env.PORT, host: '0.0.0.0', env: env.NODE_ENV }, 'Listen Together server listening');
+    logger.info({ port: env.PORT, host: '0.0.0.0', env: env.NODE_ENV }, 'Flga server listening');
   });
 
   const shutdown = async (signal: string) => {

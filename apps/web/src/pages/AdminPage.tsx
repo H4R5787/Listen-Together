@@ -392,7 +392,7 @@ export function AdminPage() {
             onClick={() => setActiveTab('overview')}
             className="text-base font-semibold tracking-tight text-white whitespace-nowrap shrink-0"
           >
-            Listen Together Admin
+            Flga Admin
           </Link>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">

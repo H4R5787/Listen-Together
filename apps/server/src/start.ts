@@ -20,14 +20,14 @@ if (databaseUrl && existsSync(schemaPath)) {
       : 'prisma';
 
   try {
-    console.info('[Listen Together] Running Prisma database migrations...');
+    console.info('[Flga] Running Prisma database migrations...');
     execFileSync(prismaBin, ['migrate', 'deploy', '--schema', schemaPath], {
       stdio: 'inherit',
       env: process.env,
     });
   } catch (err) {
     console.warn(
-      '[Listen Together] Prisma migrate deploy could not complete; starting server:',
+      '[Flga] Prisma migrate deploy could not complete; starting server:',
       err instanceof Error ? err.message : String(err),
     );
   }

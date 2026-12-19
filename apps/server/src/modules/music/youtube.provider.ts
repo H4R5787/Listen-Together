@@ -6,6 +6,9 @@ import type { MusicProvider } from './music.provider.js';
 
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
+const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
+const DAILY_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+const WEB_SEARCH_TIMEOUT_MS = 6_000;
 
 export function parseIso8601DurationMs(iso: string | undefined): number | null {
   if (!iso) return null;
@@ -17,6 +20,29 @@ export function parseIso8601DurationMs(iso: string | undefined): number | null {
   const seconds = Number(match[4] ?? 0);
   const totalSeconds = days * 86400 + hours * 3600 + minutes * 60 + seconds;
   return totalSeconds > 0 ? totalSeconds * 1000 : null;
+}
+
+export function parseDurationTextMs(text: string | undefined): number | null {
+  if (!text) return null;
+  const parts = text.trim().split(':').map((part) => Number(part));
+  if (parts.length < 2 || parts.length > 3 || parts.some((n) => !Number.isInteger(n) || n < 0)) {
+    return null;
+  }
+  const totalSeconds =
+    parts.length === 3
+      ? parts[0]! * 3600 + parts[1]! * 60 + parts[2]!
+      : parts[0]! * 60 + parts[1]!;
+  return totalSeconds > 0 ? totalSeconds * 1000 : null;
+}
+
+function isQuotaOrRateLimitError(status: number, reason: string | undefined): boolean {
+  return (
+    status === 429 ||
+    reason === 'quotaExceeded' ||
+    reason === 'dailyLimitExceeded' ||
+    reason === 'rateLimitExceeded' ||
+    reason === 'userRateLimitExceeded'
+  );
 }
 
 export function extractYouTubeVideoId(input: string): string | null {
@@ -97,6 +123,42 @@ interface YouTubeOEmbedResponse {
   thumbnail_url?: string;
 }
 
+interface YouTubeInitialVideoRenderer {
+  videoId?: string;
+  title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+  ownerText?: { runs?: Array<{ text?: string }> };
+  longBylineText?: { runs?: Array<{ text?: string }> };
+  lengthText?: { simpleText?: string };
+  thumbnail?: { thumbnails?: Array<{ url?: string }> };
+}
+
+interface YouTubeInitialData {
+  contents?: {
+    twoColumnSearchResultsRenderer?: {
+      primaryContents?: {
+        sectionListRenderer?: {
+          contents?: Array<{
+            itemSectionRenderer?: {
+              contents?: Array<{
+                videoRenderer?: YouTubeInitialVideoRenderer;
+              }>;
+            };
+          }>;
+        };
+      };
+    };
+  };
+}
+
+class YouTubeQuotaError extends AppError {
+  constructor(
+    message: string,
+    public readonly cooldownMs: number,
+  ) {
+    super(429, 'MUSIC_PROVIDER_ERROR', message);
+  }
+}
+
 function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&amp;/g, '&')
@@ -108,23 +170,85 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&#(\d+);/g, (_match, dec: string) => String.fromCharCode(Number(dec)));
 }
 
+function parseWebSearchHtml(html: string, limit: number): MusicSearchResult[] {
+  const match = /var ytInitialData = (\{.+?\});<\/script>/.exec(html);
+  if (!match?.[1]) return [];
+
+  let data: YouTubeInitialData;
+  try {
+    data = JSON.parse(match[1]) as YouTubeInitialData;
+  } catch {
+    return [];
+  }
+
+  const sections =
+    data.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ??
+    [];
+  const seen = new Set<string>();
+  const results: MusicSearchResult[] = [];
+
+  for (const section of sections) {
+    const items = section.itemSectionRenderer?.contents ?? [];
+    for (const entry of items) {
+      const video = entry.videoRenderer;
+      const id = video?.videoId?.trim();
+      if (!id || !VIDEO_ID_REGEX.test(id) || seen.has(id)) continue;
+
+      const title =
+        video?.title?.runs?.map((r) => r.text ?? '').join('').trim() ||
+        video?.title?.simpleText?.trim() ||
+        '';
+      if (!title) continue;
+
+      const artist =
+        video?.ownerText?.runs?.map((r) => r.text ?? '').join('').trim() ||
+        video?.longBylineText?.runs?.map((r) => r.text ?? '').join('').trim() ||
+        'YouTube Channel';
+
+      const rawThumb = video?.thumbnail?.thumbnails?.at(-1)?.url?.trim() ?? '';
+      const artworkUrl =
+        rawThumb && /^https:\/\//i.test(rawThumb)
+          ? rawThumb
+          : `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+
+      seen.add(id);
+      results.push({
+        provider: 'YOUTUBE',
+        providerTrackId: id,
+        title: decodeHtmlEntities(title),
+        artist: decodeHtmlEntities(artist),
+        artworkUrl,
+        durationMs: parseDurationTextMs(video?.lengthText?.simpleText),
+        isEmbeddable: true,
+      });
+
+      if (results.length >= limit) {
+        return results;
+      }
+    }
+  }
+
+  return results;
+}
+
 export class YouTubeMusicProvider implements MusicProvider {
   public readonly providerType = 'YOUTUBE' as const;
+  private quotaBlockedUntil = 0;
 
   constructor(
     private readonly apiKey: string = env.YOUTUBE_API_KEY,
     private readonly regionCode: string = env.YOUTUBE_REGION_CODE,
   ) {}
 
+  clearQuotaCooldown(): void {
+    this.quotaBlockedUntil = 0;
+  }
+
   isConfigured(): boolean {
     return this.apiKey.trim().length > 0;
   }
 
-  private async runSearchQuery(
-    query: string,
-    limit: number,
-    musicCategoryOnly: boolean,
-  ): Promise<string[]> {
+  private async runSearchQuery(query: string, limit: number): Promise<string[]> {
     const searchParams = new URLSearchParams({
       part: 'snippet',
       type: 'video',
@@ -133,10 +257,6 @@ export class YouTubeMusicProvider implements MusicProvider {
       q: query,
       key: this.apiKey,
     });
-
-    if (musicCategoryOnly) {
-      searchParams.set('videoCategoryId', '10');
-    }
 
     const region = this.regionCode.trim().toUpperCase();
     if (region.length === 2) {
@@ -148,27 +268,61 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     if (!searchRes.ok || searchJson.error) {
       const reason = searchJson.error?.errors?.[0]?.reason;
-      const msg = searchJson.error?.message ?? 'YouTube search request failed';
-      logger.warn({ status: searchRes.status, reason, msg }, 'YouTube search API error');
+      const detail = searchJson.error?.message ?? 'YouTube search request failed';
+      logger.warn({ status: searchRes.status, reason, detail }, 'YouTube search API error');
 
-      if (reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') {
-        throw new AppError(
-          429,
-          'MUSIC_PROVIDER_ERROR',
-          'YouTube API daily search quota exceeded. You can still add songs by pasting a direct YouTube link.',
+      if (isQuotaOrRateLimitError(searchRes.status, reason)) {
+        const cooldownMs =
+          reason === 'quotaExceeded' || reason === 'dailyLimitExceeded'
+            ? DAILY_QUOTA_COOLDOWN_MS
+            : RATE_LIMIT_COOLDOWN_MS;
+        throw new YouTubeQuotaError(
+          'YouTube API search quota exceeded. You can still add songs by pasting a direct YouTube link.',
+          cooldownMs,
         );
       }
 
       if (searchRes.status === 400 || searchRes.status === 403) {
-        throw new AppError(502, 'MUSIC_PROVIDER_ERROR', `YouTube API error: ${msg}`);
+        throw new AppError(502, 'MUSIC_PROVIDER_ERROR', `YouTube API error: ${detail}`);
       }
 
-      throw new AppError(502, 'MUSIC_PROVIDER_ERROR', msg);
+      throw new AppError(502, 'MUSIC_PROVIDER_ERROR', detail);
     }
 
     return (searchJson.items ?? [])
       .map((item) => item.id?.videoId)
       .filter((id): id is string => Boolean(id));
+  }
+
+  private async fallbackWebSearch(query: string, limit: number): Promise<MusicSearchResult[]> {
+    const cappedLimit = Math.min(Math.max(limit, 1), 20);
+    const params = new URLSearchParams({ search_query: query, hl: 'en' });
+    const region = this.regionCode.trim().toUpperCase();
+    if (region.length === 2) {
+      params.set('gl', region);
+    }
+
+    try {
+      const res = await fetch(`https://www.youtube.com/results?${params.toString()}`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(WEB_SEARCH_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        return [];
+      }
+      const html = await res.text();
+      return parseWebSearchHtml(html, cappedLimit);
+    } catch (err) {
+      logger.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        'YouTube fallback web search failed',
+      );
+      return [];
+    }
   }
 
   async search(query: string, limit = 12): Promise<MusicSearchResult[]> {
@@ -180,28 +334,68 @@ export class YouTubeMusicProvider implements MusicProvider {
       );
     }
 
-    // Prioritize Music category (10) so partial song queries match tracks rather than news/speeches,
-    // and fall back to general embeddable video search if Music category yields nothing.
-    let videoIds = await this.runSearchQuery(query, limit, true);
-    if (videoIds.length === 0) {
-      videoIds = await this.runSearchQuery(query, limit, false);
+    if (Date.now() < this.quotaBlockedUntil) {
+      const fallback = await this.fallbackWebSearch(query, limit);
+      if (fallback.length > 0) {
+        return fallback;
+      }
+      throw new AppError(
+        429,
+        'MUSIC_PROVIDER_ERROR',
+        'YouTube API search quota exceeded. You can still add songs by pasting a direct YouTube link.',
+      );
+    }
+
+    let videoIds: string[];
+    try {
+      // Run a single search.list call per user search (100 quota units instead of up to 200).
+      videoIds = await this.runSearchQuery(query, limit);
+    } catch (err) {
+      if (err instanceof YouTubeQuotaError) {
+        this.quotaBlockedUntil = Date.now() + err.cooldownMs;
+        const fallback = await this.fallbackWebSearch(query, limit);
+        if (fallback.length > 0) {
+          logger.info(
+            { count: fallback.length, cooldownMs: err.cooldownMs },
+            'Served YouTube search via fallback while API quota cools down',
+          );
+          return fallback;
+        }
+        throw err;
+      }
+      throw err;
     }
 
     if (videoIds.length === 0) return [];
 
     // Fetch exact duration, embeddability, and region restriction (costs only 1 quota unit total).
-    return this.fetchVideosMetadata(videoIds);
+    try {
+      return await this.fetchVideosMetadata(videoIds);
+    } catch (err) {
+      if (err instanceof YouTubeQuotaError) {
+        this.quotaBlockedUntil = Date.now() + err.cooldownMs;
+        return this.fallbackWebSearch(query, limit);
+      }
+      throw err;
+    }
   }
 
   async getTrackById(providerTrackId: string): Promise<MusicSearchResult | null> {
     if (!VIDEO_ID_REGEX.test(providerTrackId)) return null;
 
-    if (this.isConfigured()) {
-      const results = await this.fetchVideosMetadata([providerTrackId]);
-      return results[0] ?? null;
+    if (this.isConfigured() && Date.now() >= this.quotaBlockedUntil) {
+      try {
+        const results = await this.fetchVideosMetadata([providerTrackId]);
+        if (results[0]) return results[0];
+      } catch (err) {
+        if (!(err instanceof YouTubeQuotaError)) {
+          throw err;
+        }
+        this.quotaBlockedUntil = Date.now() + err.cooldownMs;
+      }
     }
 
-    // Fallback to official YouTube oEmbed when API key is not configured.
+    // Fallback to official YouTube oEmbed when API key is unset or quota is exhausted.
     return this.fetchOEmbed(providerTrackId);
   }
 
@@ -222,11 +416,19 @@ export class YouTubeMusicProvider implements MusicProvider {
     const json = (await res.json()) as YouTubeVideosResponse;
 
     if (!res.ok || json.error) {
-      throw new AppError(
-        502,
-        'MUSIC_PROVIDER_ERROR',
-        json.error?.message ?? 'Failed to fetch YouTube video metadata',
-      );
+      const reason = json.error?.errors?.[0]?.reason;
+      const detail = json.error?.message ?? 'Failed to fetch YouTube video metadata';
+      if (isQuotaOrRateLimitError(res.status, reason)) {
+        const cooldownMs =
+          reason === 'quotaExceeded' || reason === 'dailyLimitExceeded'
+            ? DAILY_QUOTA_COOLDOWN_MS
+            : RATE_LIMIT_COOLDOWN_MS;
+        throw new YouTubeQuotaError(
+          'YouTube API quota exceeded. You can still add songs by pasting a direct YouTube link.',
+          cooldownMs,
+        );
+      }
+      throw new AppError(502, 'MUSIC_PROVIDER_ERROR', detail);
     }
 
     const region = this.regionCode.trim().toUpperCase();

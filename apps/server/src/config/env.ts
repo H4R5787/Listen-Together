@@ -42,7 +42,7 @@ const envSchema = z.object({
   DATABASE_URL: optionalNonEmptyString,
   REDIS_URL: optionalNonEmptyString,
   YOUTUBE_API_KEY: z.string().optional().default(''),
-  YOUTUBE_SEARCH_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+  YOUTUBE_SEARCH_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
   YOUTUBE_REGION_CODE: z.preprocess(
     (v) => (typeof v === 'string' ? v.trim() : v),
     z.string().max(2).optional().default(''),
@@ -66,7 +66,7 @@ const data = parsed.data;
 const resolvedSessionSecret = data.SESSION_SECRET ?? randomBytes(32).toString('hex');
 if (data.NODE_ENV === 'production' && !data.SESSION_SECRET) {
   console.warn(
-    '[Listen Together] SESSION_SECRET is not set — using an ephemeral signing key for this instance. Set SESSION_SECRET in your environment variables to keep sessions valid across restarts.',
+    '[Flga] SESSION_SECRET is not set — using an ephemeral signing key for this instance. Set SESSION_SECRET in your environment variables to keep sessions valid across restarts.',
   );
 }
 

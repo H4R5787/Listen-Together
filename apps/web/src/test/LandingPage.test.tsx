@@ -12,6 +12,7 @@ describe('LandingPage', () => {
     );
 
     expect(screen.getByText(/Press play together/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Flga/i).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole('link', { name: /Create Listening Room/i })).toHaveAttribute(
       'href',
       '/create',

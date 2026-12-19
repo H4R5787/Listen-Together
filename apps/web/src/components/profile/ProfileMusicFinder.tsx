@@ -208,14 +208,14 @@ export function ProfileMusicFinder({
       return;
     }
 
-    if (trimmed.length < 2) {
+    if (!isDirectUrlInput(trimmed)) {
       return;
     }
 
     debounceRef.current = window.setTimeout(() => {
       debounceRef.current = null;
       void runSearch(trimmed);
-    }, 450);
+    }, 350);
 
     return () => {
       if (debounceRef.current !== null) {

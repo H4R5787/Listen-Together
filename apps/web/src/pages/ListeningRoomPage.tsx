@@ -302,7 +302,7 @@ export function ListeningRoomPage() {
         <div className="glass-surface w-full max-w-md rounded-3xl p-6 sm:p-8">
           <div className="flex items-center gap-2.5 text-emerald-400">
             <Headphones className="h-5 w-5" />
-            <span className="text-sm font-semibold">Listen Together</span>
+            <span className="text-sm font-semibold">Flga</span>
           </div>
           <h1 className="mt-4 text-xl font-bold text-white">
             {needsInviteCode ? 'Private Room Access' : 'Enter Listening Room'}
